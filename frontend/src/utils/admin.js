@@ -20,11 +20,5 @@ export const checkIsAdmin = (user) => {
   if (!user.email || typeof user.email !== 'string') return false;
 
   const normalizedEmail = user.email.trim().toLowerCase();
-  return ADMIN_EMAILS.some((adminEmail) => {
-    const adminNorm = adminEmail.toLowerCase();
-    return (
-      adminNorm === normalizedEmail ||
-      normalizedEmail.includes(adminNorm.split('@')[0])
-    );
-  });
+  return ADMIN_EMAILS.some((adminEmail) => adminEmail.trim().toLowerCase() === normalizedEmail);
 };

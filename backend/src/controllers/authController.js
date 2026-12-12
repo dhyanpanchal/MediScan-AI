@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const { sendOTPEmail, sendPasswordResetEmail, verifySmtpConnection, maskEmail } = require('../utils/mailer');
 const { connectDB } = require('../config/db');
 const { isAdminEmail } = require('../utils/adminList');
+const { verifyGoogleIdentity } = require('../utils/googleIdentity');
 
 // Cryptographically secure 6-digit OTP generator
 const generateSecureOTP = () => {
@@ -352,18 +353,18 @@ const verifyOTP = async (req, res) => {
 };
 
 /**
- * @desc    Simulated Google OAuth login/callback
+ * @desc    Google OAuth login/callback with verified Google identity
  * @route   POST /api/auth/google-oauth
  * @access  Public
  */
 const googleOAuthLogin = async (req, res) => {
   try {
+    const identity = await verifyGoogleIdentity(req.body || {});
     await ensureConnected();
-    const { oauthToken, email, name } = req.body;
 
-    const userEmail = email || 'google.user@gmail.com';
-    const userName = name || 'Google Clinical User';
-    const oauthId = oauthToken || 'google_mock_id_998877';
+    const userEmail = identity.email;
+    const userName = identity.name || (typeof req.body?.name === 'string' && req.body.name.trim()) || userEmail.split('@')[0];
+    const oauthId = identity.sub;
 
     // Find or create user (Mongoose syntax)
     let user = await User.findOne({ email: userEmail });
@@ -415,7 +416,8 @@ const googleOAuthLogin = async (req, res) => {
     });
   } catch (error) {
     console.error('Google OAuth error:', error.message || error);
-    res.status(500).json({ success: false, error: error.message || 'Server error during Google OAuth authentication' });
+    const status = error.status || 500;
+    res.status(status).json({ success: false, error: error.message || 'Server error during Google OAuth authentication' });
   }
 };
 

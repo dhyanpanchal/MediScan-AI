@@ -9,40 +9,29 @@ let aiInstance = null;
 let cachedKey = null;
 
 function getGeminiClient() {
-  let safeKey = process.env.GEMINI_API_KEY ? process.env.GEMINI_API_KEY.trim() : null;
-  let activeModel = process.env.GEMINI_MODEL ? process.env.GEMINI_MODEL.trim() : 'gemini-3.8-flash';
+  const safeKey = process.env.GEMINI_API_KEY ? process.env.GEMINI_API_KEY.trim() : null;
+  const activeModel = process.env.GEMINI_MODEL ? process.env.GEMINI_MODEL.trim() : 'gemini-3.8-flash';
 
-  try {
-    const envPath = path.join(__dirname, '../../.env');
-    if (fs.existsSync(envPath)) {
-      const dotenv = require('dotenv');
-      const envConfig = dotenv.parse(fs.readFileSync(envPath));
-      if (envConfig.GEMINI_API_KEY) {
-        safeKey = envConfig.GEMINI_API_KEY.trim();
-      }
-      if (envConfig.GEMINI_MODEL) {
-        activeModel = envConfig.GEMINI_MODEL.trim();
-      }
-    }
-  } catch (e) {
-    // ignore
+  if (!safeKey) {
+    aiInstance = null;
+    cachedKey = null;
+    return { client: null, model: activeModel };
   }
 
-  if (safeKey && (safeKey !== cachedKey || !aiInstance)) {
+  if (safeKey !== cachedKey || !aiInstance) {
     try {
       aiInstance = new GoogleGenAI({ apiKey: safeKey });
       cachedKey = safeKey;
       console.log('Gemini AI Client initialized successfully with active key.');
     } catch (err) {
       console.error('Error initializing GoogleGenAI client:', err);
+      aiInstance = null;
+      cachedKey = null;
     }
   }
 
   return { client: aiInstance, model: activeModel };
 }
-
-// Initial attempt at module load
-getGeminiClient();
 
 /**
  * Helper to call Gemini API with fallback model options and retry logic for high demand spikes (503).
@@ -757,42 +746,37 @@ const analyzeReportDetails = async (extractedJson) => {
 };
 
 /**
- * Parses raw text of a medical report using Gemini (or falls back to mock logic).
+ * Parses raw text of a medical report using Gemini.
+ * Rejects with HTTP 503 when AI is unavailable rather than fabricating mock clinical results.
  * @param {string} rawReportText - Text extracted from the medical report.
  * @returns {Promise<object>} - Structured medical report analysis.
  */
 const analyzeMedicalReport = async (rawReportText) => {
-  let result = null;
-
-  if (aiInstance) {
-    try {
-      console.log('Sending medical report text to Gemini API using two-call pipeline...');
-      const extractedJson = await extractReportDetails(rawReportText);
-      result = await analyzeReportDetails(extractedJson);
-    } catch (error) {
-      console.error('Gemini two-call report analysis failed, falling back to mock:', error);
-    }
+  const { client } = getGeminiClient();
+  if (!client) {
+    throw Object.assign(
+      new Error('AI clinical report analysis service is currently unavailable. Please configure GEMINI_API_KEY.'),
+      { status: 503 }
+    );
   }
 
-  // Use Mock Fallback Engine if AI failed or returned empty tests on a document with clinical content
-  if (!result || !Array.isArray(result.tests) || result.tests.length === 0) {
-    const fallback = generateMockReportAnalysis(rawReportText);
-    if (!result) {
-      result = fallback;
-    } else if (Array.isArray(fallback.tests) && fallback.tests.length > 0) {
-      result = {
-        ...result,
-        overall_summary:
-          result.overall_summary?.summary && !/no specific laboratory or clinical test values/i.test(result.overall_summary.summary)
-            ? result.overall_summary
-            : fallback.overall_summary,
-        tests: fallback.tests,
-        positive_findings: result.positive_findings?.length ? result.positive_findings : fallback.positive_findings,
-        abnormal_findings: result.abnormal_findings?.length ? result.abnormal_findings : fallback.abnormal_findings,
-        critical_alerts: result.critical_alerts?.length ? result.critical_alerts : fallback.critical_alerts,
-        questions_for_doctor: result.questions_for_doctor?.length ? result.questions_for_doctor : fallback.questions_for_doctor
-      };
-    }
+  let result = null;
+  try {
+    console.log('Sending medical report text to Gemini API using two-call pipeline...');
+    const extractedJson = await extractReportDetails(rawReportText);
+    result = await analyzeReportDetails(extractedJson);
+  } catch (error) {
+    console.error('Gemini two-call report analysis failed:', error);
+    throw error.status
+      ? error
+      : Object.assign(new Error(error.message || 'AI clinical report analysis service is currently unavailable.'), { status: 503 });
+  }
+
+  if (!result || !Array.isArray(result.tests)) {
+    throw Object.assign(
+      new Error('AI clinical report analysis service returned an incomplete response.'),
+      { status: 503 }
+    );
   }
 
   // Run through Field Validation Engine

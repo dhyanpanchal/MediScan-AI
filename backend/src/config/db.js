@@ -51,10 +51,11 @@ const connectDB = async () => {
   }).catch(error => {
     connectingPromise = null;
     console.error('Unable to connect to the MongoDB database:', error.message || error);
-    // Auto-retry connection after 3 seconds
-    setTimeout(() => {
+    // Auto-retry connection after 3 seconds without keeping serverless/test loops alive
+    const retryTimer = setTimeout(() => {
       connectDB().catch(() => {});
     }, 3000);
+    if (typeof retryTimer.unref === 'function') retryTimer.unref();
     throw error;
   });
 
@@ -64,9 +65,10 @@ const connectDB = async () => {
 // Reconnect automatically if connection drops
 mongoose.connection.on('disconnected', () => {
   console.warn('MongoDB connection lost. Attempting reconnection...');
-  setTimeout(() => {
+  const reconnectTimer = setTimeout(() => {
     connectDB().catch(() => {});
   }, 3000);
+  if (typeof reconnectTimer.unref === 'function') reconnectTimer.unref();
 });
 
 module.exports = { connectDB };
