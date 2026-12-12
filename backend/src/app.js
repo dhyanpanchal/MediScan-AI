@@ -47,8 +47,15 @@ if (fs.existsSync(frontendDistPath)) {
 }
 
 if (activeDistPath) {
-  app.use(express.static(activeDistPath));
+  app.use(express.static(activeDistPath, {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('index.html')) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
+    }
+  }));
   app.get('*', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.sendFile(path.join(activeDistPath, 'index.html'));
   });
 } else {

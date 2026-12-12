@@ -1,7 +1,7 @@
 export const ADMIN_EMAILS = [
+  'panchaldhyan007@gmail.com',
   'rajeshhathiya34@gmail.com',
   'nityaahir3@gmail.com',
-  'panchaldhyan007@gmail.com',
   'premkardani2006@gmail.com',
 ];
 

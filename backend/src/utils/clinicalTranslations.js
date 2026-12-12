@@ -1718,10 +1718,71 @@ const detectCanonicalId = (medName = '', genericName = '', activeIng = '', ocrTe
   return null;
 };
 
-// Universal phrase translator for dynamic text
+// Universal phrase and clinical terminology translator for dynamic text
 const PHRASE_DICTIONARY = {
   gu: [
-    // Uses
+    // Brand & Generic Drug Names
+    { regex: /\bDolo[- ]?650\b/gi, rep: 'ડોલો-૬૫૦ (Dolo-650)' },
+    { regex: /\bDolo\b/gi, rep: 'ડોલો (Dolo)' },
+    { regex: /\bParacetamol\b/gi, rep: 'પેરાસિટામોલ (Paracetamol)' },
+    { regex: /\bAcetaminophen\b/gi, rep: 'પેરાસિટામોલ (Acetaminophen)' },
+    { regex: /\bAceclofenac\b/gi, rep: 'એસેક્લોફેનાક (Aceclofenac)' },
+    { regex: /\bDiclofenac\b/gi, rep: 'ડિક્લોફેનાક (Diclofenac)' },
+    { regex: /\bIbuprofen\b/gi, rep: 'આઇબુપ્રોફેન (Ibuprofen)' },
+    { regex: /\bAzithromycin\b/gi, rep: 'એઝિથ્રોમાઇસીન (Azithromycin)' },
+    { regex: /\bAmoxicillin\b/gi, rep: 'એમોક્સિસિલિન (Amoxicillin)' },
+    { regex: /\bCiprofloxacin\b/gi, rep: 'સિપ્રોફ્લોક્સાસીન (Ciprofloxacin)' },
+    { regex: /\bMetformin\b/gi, rep: 'મેટફોર્મિન (Metformin)' },
+    { regex: /\bPantoprazole\b/gi, rep: 'પેન્ટોપ્રાઝોલ (Pantoprazole)' },
+    { regex: /\bOmeprazole\b/gi, rep: 'ઓમેપ્રાઝોલ (Omeprazole)' },
+    { regex: /\bCetirizine\b/gi, rep: 'સેટીરિઝીન (Cetirizine)' },
+    { regex: /\bLevocetirizine\b/gi, rep: 'લેવોસેટીરિઝીન (Levocetirizine)' },
+    { regex: /\bMontelukast\b/gi, rep: 'મોન્ટેલ્યુકાસ્ટ (Montelukast)' },
+    { regex: /\bAspirin\b/gi, rep: 'એસ્પિરિન (Aspirin)' },
+    { regex: /\bAtorvastatin\b/gi, rep: 'એટોરવાસ્ટેટિન (Atorvastatin)' },
+    { regex: /\bTelmisartan\b/gi, rep: 'ટેલ્મિસારટન (Telmisartan)' },
+    { regex: /\bAmlodipine\b/gi, rep: 'એમ્લોડિપાઇન (Amlodipine)' },
+    
+    // Dosage Forms & Route
+    { regex: /Tablets?\s+IP/gi, rep: 'ટેબ્લેટ્સ આઈપી' },
+    { regex: /film[- ]coated tablet/gi, rep: 'ફિલ્મ-કોટેડ ટેબ્લેટ' },
+    { regex: /uncoated tablet/gi, rep: 'અનકોટેડ ટેબ્લેટ' },
+    { regex: /oral tablet/gi, rep: 'ઓરલ ટેબ્લેટ (ગોળી)' },
+    { regex: /\btablets?\b/gi, rep: 'ટેબ્લેટ (ગોળી)' },
+    { regex: /\bcapsules?\b/gi, rep: 'કેપ્સ્યુલ' },
+    { regex: /\bsyrup\b/gi, rep: 'સીરપ (પીવાની દવા)' },
+    { regex: /\bsuspension\b/gi, rep: 'સસ્પેન્શન (પીવાનું પ્રવાહી)' },
+    { regex: /\binjection\b/gi, rep: 'ઇન્જેક્શન' },
+    { regex: /\binhaler\b/gi, rep: 'ઇન્હેલર' },
+    { regex: /eye drops/gi, rep: 'આઈ ડ્રોપ્સ (આંખના ટીપાં)' },
+    { regex: /\bointment\b/gi, rep: 'મલમ (Ointment)' },
+    { regex: /\bcream\b/gi, rep: 'ક્રીમ' },
+    { regex: /\bOral\b/gi, rep: 'મોં વાટે (Oral)' },
+    { regex: /\bTopical\b/gi, rep: 'ત્વચા પર (Topical)' },
+    { regex: /\bOphthalmic\b/gi, rep: 'આંખ માટે (Ophthalmic)' },
+    { regex: /\bInhalation\b/gi, rep: 'શ્વસન દ્વારા (Inhalation)' },
+
+    // Categories
+    { regex: /analgesics?\s*\/\s*antipyretics?/gi, rep: 'દર્દનાશક અને તાવ વિરોધી દવા (Analgesics / Antipyretics)' },
+    { regex: /antibacterial\s*\/\s*macrolide antibiotic/gi, rep: 'જીવાણુનાશક મેક્રોલાઇડ એન્ટિબાયોટિક' },
+    { regex: /antibacterial|antibiotic/gi, rep: 'જીવાણુનાશક એન્ટિબાયોટિક (Antibiotic)' },
+    { regex: /antihistamine/gi, rep: 'એલર્જી વિરોધી દવા (Antihistamine)' },
+    { regex: /anti[- ]inflammatory|nsaid/gi, rep: 'સોજા અને દુખાવા વિરોધી દવા (NSAID)' },
+
+    // Clinical Purpose & Uses
+    { regex: /contains (\d+)\s*mg of paracetamol/gi, rep: '$1 mg પેરાસિટામોલ ધરાવે છે' },
+    { regex: /used widely for lowering body temperature during fever/gi, rep: 'તાવ દરમિયાન શરીરનું તાપમાન ઘટાડવા માટે વ્યાપકપણે વપરાય છે' },
+    { regex: /providing symptomatic relief from mild-to-moderate pains/gi, rep: 'હળવાથી મધ્યમ દુખાવામાં લક્ષણોથી રાહત આપે છે' },
+    { regex: /such as headaches?, joint aches?, body pain, and dental pain/gi, rep: 'જેમ કે માથાનો દુખાવો, સાંધાનો દુખાવો, શારીરિક દુખાવો અને દાંતનો દુખાવો' },
+    { regex: /fever reduction \(antipyretic\)/gi, rep: 'તાવ ઘટાડવો (એન્ટિપ્રાયરેટિક)' },
+    { regex: /relief of mild to moderate pain \(headache, toothache, muscle ache\)/gi, rep: 'હળવાથી મધ્યમ દુખાવામાં રાહત (માથાનો દુખાવો, દાંતનો દુખાવો, સ્નાયુનો દુખાવો)' },
+    { regex: /post-vaccination pyrexia and discomfort/gi, rep: 'રસીકરણ પછીનો તાવ અને અસ્વસ્થતા' },
+    { regex: /symptomatic management of cold and flu symptoms/gi, rep: 'શરદી અને ફ્લૂના લક્ષણોનું નિયંત્રણ' },
+    { regex: /bacterial infections of respiratory tract, ear, nose, throat, lungs, skin, and eyes/gi, rep: 'શ્વસન માર્ગ, કાન, નાક, ગળું, ફેફસાં, ત્વચા અને આંખોના બેક્ટેરિયલ ચેપ' },
+    { regex: /bacterial infections?/gi, rep: 'બેક્ટેરિયલ ચેપ' },
+    { regex: /respiratory tract infection/gi, rep: 'શ્વસન માર્ગનો ચેપ' },
+    { regex: /pneumonia/gi, rep: 'ન્યુમોનિયા' },
+    { regex: /skin infections?/gi, rep: 'ત્વચાનો ચેપ' },
     { regex: /relief of pain and inflammation in/gi, rep: 'માં દુખાવો અને સોજો ઘટાડવા માટે' },
     { regex: /management of/gi, rep: 'નું નિયંત્રણ અને વ્યવસ્થાપન' },
     { regex: /treatment and relief of/gi, rep: 'માં રાહત અને સારવાર માટે' },
@@ -1734,29 +1795,108 @@ const PHRASE_DICTIONARY = {
     { regex: /acute musculoskeletal pain, low back pain, and soft tissue trauma/gi, rep: 'તીવ્ર સ્નાયુઓનો દુખાવો, કમરનો દુખાવો અને નરમ પેશીઓની ઈજા' },
     { regex: /post-operative, gynecological, and dental pain associated with inflammation/gi, rep: 'ઓપરેશન પછીનો, સ્ત્રીરોગ સંબંધિત અને દાંતનો સોજાવાળો દુખાવો' },
     { regex: /acute inflammatory episodes with mild-to-moderate fever/gi, rep: 'હળવાથી મધ્યમ તાવ સાથેના તીવ્ર સોજાના લક્ષણો' },
-    // Mechanisms
-    { regex: /preferentially inhibits cyclooxygenase \(cox-2\) enzyme, blocking synthesis of inflammatory prostaglandins at joint tissues\.?/gi, rep: 'સાંધાની પેશીઓમાં બળતરા પેદા કરતા પ્રોસ્ટાગ્લેન્ડિન્સના ઉત્પાદનને અટકાવવા માટે સાયક્લોઓક્સિજેનેઝ (COX-2) એન્ઝાઇમને પસંદગીપૂર્વક અવરોધે છે.' },
-    { regex: /acts centrally on the central nervous system to elevate pain threshold and modulate hypothalamic heat-regulating center\.?/gi, rep: 'કેન્દ્રીય નર્વસ સિસ્ટમ પર કાર્ય કરીને પીડા સહન કરવાની ક્ષમતા વધારે છે અને મગજના હાયપોથેલેમિક તાપમાન નિયંત્રણ કેન્દ્રને સંતુલિત કરે છે.' },
-    // Dosage
-    { regex: /1 tablet twice daily after meals \(max: aceclofenac 200mg\/day, paracetamol 2000mg\/day in divided doses\)\.?/gi, rep: '૧ ગોળી દિવસમાં ૨ વખત જમ્યા પછી (મહત્તમ: એસેક્લોફેનાક ૨૦૦mg/દિવસ, પેરાસિટામોલ ૨૦૦૦mg/દિવસ વિભાજિત માત્રામાં).' },
+
+    // Dosage & Directions
+    { regex: /1 tablet every 4-6 hours as needed/gi, rep: 'જરૂર મુજબ દર ૪ થી ૬ કલાકે ૧ ગોળી' },
+    { regex: /1 tablet every 4-6 hours/gi, rep: 'દર ૪ થી ૬ કલાકે ૧ ગોળી' },
+    { regex: /1 tablet once daily for 3 days/gi, rep: '૩ દિવસ માટે દરરોજ ૧ ગોળી' },
+    { regex: /1 tablet daily 1 hour before or 2 hours after meals/gi, rep: 'જમ્યાના ૧ કલાક પહેલાં અથવા ૨ કલાક પછી દરરોજ ૧ ગોળી' },
     { regex: /take once daily in the morning/gi, rep: 'દરરોજ સવારે ૧ વખત લો' },
     { regex: /take strictly after meals with water/gi, rep: 'હંમેશા જમ્યા પછી પાણી સાથે જ લેવી' },
     { regex: /swallow tablet whole; do not chew or crush/gi, rep: 'ગોળી આખી ગળી જવી; ચાવવી કે તોડવી નહીં' },
-    // General terms
-    { regex: /film-coated tablet/gi, rep: 'ફિલ્મ-કોટેડ ટેબ્લેટ' },
-    { regex: /oral tablet/gi, rep: 'ઓરલ ટેબ્લેટ' },
-    { regex: /capsule/gi, rep: 'કેપ્સ્યુલ' },
-    { regex: /suspension/gi, rep: 'સસ્પેન્શન (પીવાનું પ્રવાહી)' },
-    { regex: /injection/gi, rep: 'ઇન્જેક્શન' },
-    { regex: /inhaler/gi, rep: 'ઇન્હેલર' },
-    { regex: /eye drops/gi, rep: 'આઈ ડ્રોપ્સ (આંખના ટીપાં)' },
-    { regex: /licensed pharmaceutical manufacturer/gi, rep: 'પરવાનો ધરાવતી ફાર્માસ્યુટિકલ કંપની' },
-    { regex: /prescription medication/gi, rep: 'પ્રિસ્ક્રિપ્શન દવા' },
+    { regex: /as directed by the physician/gi, rep: 'ડૉક્ટરની સલાહ મુજબ' },
+    { regex: /as needed/gi, rep: 'જરૂર મુજબ' },
+    { regex: /once daily/gi, rep: 'દિવસમાં ૧ વખત' },
+    { regex: /twice daily/gi, rep: 'દિવસમાં ૨ વખત' },
+    { regex: /after meals/gi, rep: 'જમ્યા પછી' },
+    { regex: /before meals/gi, rep: 'જમ્યા પહેલાં' },
+    { regex: /with water/gi, rep: 'પાણી સાથે' },
+
+    // Warnings & Precautions
+    { regex: /do not exceed 4000\s*mg per day/gi, rep: 'દિવસમાં ૪૦૦૦ mg થી વધુ માત્રા ન લેવી' },
+    { regex: /do not exceed/gi, rep: 'વધુ માત્રા ન લેવી' },
+    { regex: /avoid alcohol/gi, rep: 'દારૂ (આલ્કોહોલ) ન પીવો' },
+    { regex: /consult doctor in liver disease/gi, rep: 'લિવરની બીમારીમાં ડૉક્ટરની સલાહ લો' },
+    { regex: /consult doctor/gi, rep: 'ડૉક્ટરની સલાહ લો' },
+    { regex: /do not use if allergic to macrolide antibiotics/gi, rep: 'મેક્રોલાઇડ એન્ટિબાયોટિક્સથી એલર્જી હોય તો ઉપયોગ ન કરવો' },
+
+    // Side Effects
+    { regex: /\bNausea\b/gi, rep: 'ઉબકા' },
+    { regex: /\bVomiting\b/gi, rep: 'ઉલટી' },
+    { regex: /\bDiarrhea\b/gi, rep: 'ઝાડા' },
+    { regex: /\bDizziness\b/gi, rep: 'ચક્કર આવવા' },
+    { regex: /\bHeadache\b/gi, rep: 'માથાનો દુખાવો' },
+    { regex: /stomach discomfort|stomach upset/gi, rep: 'પેટમાં અસ્વસ્થતા' },
+    { regex: /abdominal pain/gi, rep: 'પેટમાં દુખાવો' },
+    { regex: /liver damage from overdose/gi, rep: 'ઓવરડોઝથી લિવરને નુકસાન' },
+    { regex: /liver damage/gi, rep: 'યકૃત (લિવર) ને નુકસાન' },
+    { regex: /severe allergic reaction/gi, rep: 'ગંભીર એલર્જીક પ્રતિક્રિયા' },
+    { regex: /allergic reaction/gi, rep: 'એલર્જીક પ્રતિક્રિયા' },
+    { regex: /heartburn/gi, rep: 'છાતીમાં બળતરા' },
+    { regex: /drowsiness/gi, rep: 'સુસ્તી / ઊંઘ આવવી' },
+
+    // Storage & General
     { regex: /store below 25°c in a dry place\.? protect from heat, light, and moisture\.?/gi, rep: '૨૫°C થી નીચે સૂકી જગ્યાએ સંગ્રહ કરો. ગરમી, પ્રકાશ અને ભેજથી સુરક્ષિત રાખો.' },
-    { regex: /keep out of reach of children\.?/gi, rep: 'બાળકોની પહોંચથી દૂર રાખો.' }
+    { regex: /store below 30°c/gi, rep: '૩૦°C થી નીચે સૂકી જગ્યાએ રાખો' },
+    { regex: /keep out of reach of children\.?/gi, rep: 'બાળકોની પહોંચથી દૂર રાખો.' },
+    { regex: /licensed pharmaceutical manufacturer/gi, rep: 'પરવાનો ધરાવતી ફાર્માસ્યુટિકલ કંપની' },
+    { regex: /not applicable as this is a single-ingredient formulation\.?/gi, rep: 'એકલ ઘટક ધરાવતી દવા હોવાથી સંયોજન લાગુ પડતું નથી.' }
   ],
   hi: [
-    // Uses
+    // Brand & Generic Drug Names
+    { regex: /\bDolo[- ]?650\b/gi, rep: 'डोलो-६५० (Dolo-650)' },
+    { regex: /\bDolo\b/gi, rep: 'डोलो (Dolo)' },
+    { regex: /\bParacetamol\b/gi, rep: 'पैरासिटामोल (Paracetamol)' },
+    { regex: /\bAcetaminophen\b/gi, rep: 'पैरासिटामोल (Acetaminophen)' },
+    { regex: /\bAceclofenac\b/gi, rep: 'एसीक्लोफेनाक (Aceclofenac)' },
+    { regex: /\bDiclofenac\b/gi, rep: 'डाइक्लोफेनाक (Diclofenac)' },
+    { regex: /\bIbuprofen\b/gi, rep: 'आइबुप्रोफेन (Ibuprofen)' },
+    { regex: /\bAzithromycin\b/gi, rep: 'एज़िथ्रोमाइसिन (Azithromycin)' },
+    { regex: /\bAmoxicillin\b/gi, rep: 'एमोक्सिसिलिन (Amoxicillin)' },
+    { regex: /\bCiprofloxacin\b/gi, rep: 'सिप्रोफ्लोक्सासिन (Ciprofloxacin)' },
+    { regex: /\bMetformin\b/gi, rep: 'मेटफॉर्मिन (Metformin)' },
+    { regex: /\bPantoprazole\b/gi, rep: 'पैंटोप्राजोल (Pantoprazole)' },
+    { regex: /\bOmeprazole\b/gi, rep: 'ओमेप्राजोल (Omeprazole)' },
+    { regex: /\bCetirizine\b/gi, rep: 'सेटीरिज़ीन (Cetirizine)' },
+    { regex: /\bLevocetirizine\b/gi, rep: 'लेवोसेटीरिज़ीन (Levocetirizine)' },
+    { regex: /\bMontelukast\b/gi, rep: 'मोंटेलुकास्ट (Montelukast)' },
+    { regex: /\bAspirin\b/gi, rep: 'एस्पिरिन (Aspirin)' },
+    { regex: /\bAtorvastatin\b/gi, rep: 'एटोरवास्टेटिन (Atorvastatin)' },
+    { regex: /\bTelmisartan\b/gi, rep: 'टेल्मिसार्टन (Telmisartan)' },
+    { regex: /\bAmlodipine\b/gi, rep: 'एम्लोडिपिन (Amlodipine)' },
+
+    // Dosage Forms & Route
+    { regex: /Tablets?\s+IP/gi, rep: 'टैबलेट्स आईपी' },
+    { regex: /film[- ]coated tablet/gi, rep: 'फिल्म-कोटेड टैबलेट' },
+    { regex: /uncoated tablet/gi, rep: 'अनकोटेड टैबलेट' },
+    { regex: /oral tablet/gi, rep: 'मौखिक टैबलेट (गोली)' },
+    { regex: /\btablets?\b/gi, rep: 'टैबलेट (गोली)' },
+    { regex: /\bcapsules?\b/gi, rep: 'कैप्सूल' },
+    { regex: /\bsyrup\b/gi, rep: 'सिरप' },
+    { regex: /\bsuspension\b/gi, rep: 'सस्पेंशन' },
+    { regex: /\binjection\b/gi, rep: 'इंजेक्शन' },
+    { regex: /\binhaler\b/gi, rep: 'इनहेलर' },
+    { regex: /eye drops/gi, rep: 'आई ड्रॉप्स' },
+    { regex: /\bointment\b/gi, rep: 'मलहम' },
+    { regex: /\bcream\b/gi, rep: 'क्रीम' },
+    { regex: /\bOral\b/gi, rep: 'मौखिक (Oral)' },
+    { regex: /\bTopical\b/gi, rep: 'त्वचा पर (Topical)' },
+    { regex: /\bOphthalmic\b/gi, rep: 'नेत्र संबंधी (Ophthalmic)' },
+    { regex: /\bInhalation\b/gi, rep: 'श्वसन द्वारा (Inhalation)' },
+
+    // Categories
+    { regex: /analgesics?\s*\/\s*antipyretics?/gi, rep: 'दर्द निवारक और बुखार रोधी (Analgesics / Antipyretics)' },
+    { regex: /antibacterial|antibiotic/gi, rep: 'जीवाणुरोधी एंटीबायोटिक (Antibiotic)' },
+    { regex: /antihistamine/gi, rep: 'एलर्जी रोधी दवा (Antihistamine)' },
+    { regex: /anti[- ]inflammatory|nsaid/gi, rep: 'दर्द एवं सूजन रोधी दवा (NSAID)' },
+
+    // Uses & directions
+    { regex: /contains (\d+)\s*mg of paracetamol/gi, rep: '$1 mg पैरासिटामोल शामिल है' },
+    { regex: /used widely for lowering body temperature during fever/gi, rep: 'बुखार के दौरान शरीर का तापमान कम करने के लिए व्यापक रूप से उपयोग किया जाता है' },
+    { regex: /providing symptomatic relief from mild-to-moderate pains/gi, rep: 'हल्के से मध्यम दर्द में रोगसूचक राहत प्रदान करता है' },
+    { regex: /such as headaches?, joint aches?, body pain, and dental pain/gi, rep: 'जैसे सिरदर्द, जोड़ों का दर्द, बदन दर्द और दांत दर्द' },
+    { regex: /fever reduction \(antipyretic\)/gi, rep: 'बुखार कम करना (एंटीपायरेटिक)' },
+    { regex: /relief of mild to moderate pain \(headache, toothache, muscle ache\)/gi, rep: 'हल्के से मध्यम दर्द से राहत (सिरदर्द, दांत दर्द, मांसपेशियों का दर्द)' },
     { regex: /relief of pain and inflammation in/gi, rep: 'में दर्द और सूजन से राहत' },
     { regex: /management of/gi, rep: 'का प्रबंधन और नियंत्रण' },
     { regex: /treatment and relief of/gi, rep: 'में राहत और उपचार' },
@@ -1769,26 +1909,47 @@ const PHRASE_DICTIONARY = {
     { regex: /acute musculoskeletal pain, low back pain, and soft tissue trauma/gi, rep: 'तीव्र मांसपेशियों का दर्द, पीठ का निचला दर्द और सॉफ्ट टिश्यू चोट' },
     { regex: /post-operative, gynecological, and dental pain associated with inflammation/gi, rep: 'सर्जरी के बाद का, स्त्री रोग संबंधी और दांतों का सूजनयुक्त दर्द' },
     { regex: /acute inflammatory episodes with mild-to-moderate fever/gi, rep: 'हल्के से मध्यम बुखार के साथ तीव्र सूजन के लक्षण' },
-    // Mechanisms
-    { regex: /preferentially inhibits cyclooxygenase \(cox-2\) enzyme, blocking synthesis of inflammatory prostaglandins at joint tissues\.?/gi, rep: 'जोड़ों के ऊतकों में सूजन पैदा करने वाले प्रोस्टाग्लैंडीन के निर्माण को रोकने के लिए साइक्लोऑक्सीजिनेज (COX-2) एंजाइम को प्राथमिकता से रोकता है।' },
-    { regex: /acts centrally on the central nervous system to elevate pain threshold and modulate hypothalamic heat-regulating center\.?/gi, rep: 'केंद्रीय तंत्रिका तंत्र (CNS) पर कार्य करके दर्द सहने की सीमा बढ़ाता है और हाइपोथैलेमिक तापमान नियंत्रण केंद्र को नियंत्रित करता है।' },
+
     // Dosage
-    { regex: /1 tablet twice daily after meals \(max: aceclofenac 200mg\/day, paracetamol 2000mg\/day in divided doses\)\.?/gi, rep: '१ गोली दिन में २ बार भोजन के बाद (अधिकतम: एसीक्लोफेनाक २००mg/दिन, पैरासिटामोल २०००mg/दिन विभाजित खुराकों में)।' },
+    { regex: /1 tablet every 4-6 hours as needed/gi, rep: 'आवश्यकतानुसार हर ४ से ६ घंटे में १ गोली' },
+    { regex: /1 tablet every 4-6 hours/gi, rep: 'हर ४ से ६ घंटे में १ गोली' },
+    { regex: /1 tablet once daily for 3 days/gi, rep: '३ दिनों के लिए रोजाना १ गोली' },
     { regex: /take once daily in the morning/gi, rep: 'रोजाना सुबह १ बार लें' },
     { regex: /take strictly after meals with water/gi, rep: 'हमेशा भोजन के बाद पानी के साथ लें' },
     { regex: /swallow tablet whole; do not chew or crush/gi, rep: 'गोली पूरी निगलें; चबाएं या तोड़ें नहीं' },
-    // General terms
-    { regex: /film-coated tablet/gi, rep: 'फिल्म-लेपित गोली' },
-    { regex: /oral tablet/gi, rep: 'मौखिक गोली' },
-    { regex: /capsule/gi, rep: 'कैप्सूल' },
-    { regex: /suspension/gi, rep: 'सस्पेंशन' },
-    { regex: /injection/gi, rep: 'इंजेक्शन' },
-    { regex: /inhaler/gi, rep: 'इनहेलर' },
-    { regex: /eye drops/gi, rep: 'आई ड्रॉप्स' },
-    { regex: /licensed pharmaceutical manufacturer/gi, rep: 'लाइसेंस प्राप्त फार्मास्युटिकल निर्माता' },
-    { regex: /prescription medication/gi, rep: 'प्रिस्क्रिप्शन दवा' },
+    { regex: /as directed by the physician/gi, rep: 'चिकित्सक के निर्देशानुसार' },
+    { regex: /as needed/gi, rep: 'आवश्यकतानुसार' },
+    { regex: /once daily/gi, rep: 'दिन में १ बार' },
+    { regex: /twice daily/gi, rep: 'दिन में २ बार' },
+    { regex: /after meals/gi, rep: 'भोजन के बाद' },
+    { regex: /before meals/gi, rep: 'भोजन से पहले' },
+    { regex: /with water/gi, rep: 'पानी के साथ' },
+
+    // Warnings
+    { regex: /do not exceed 4000\s*mg per day/gi, rep: 'प्रतिदिन ४००० mg से अधिक न लें' },
+    { regex: /do not exceed/gi, rep: 'से अधिक न लें' },
+    { regex: /avoid alcohol/gi, rep: 'शराब से बचें' },
+    { regex: /consult doctor/gi, rep: 'डॉक्टर से परामर्श लें' },
+
+    // Side effects
+    { regex: /\bNausea\b/gi, rep: 'मतली' },
+    { regex: /\bVomiting\b/gi, rep: 'उल्टी' },
+    { regex: /\bDiarrhea\b/gi, rep: 'दस्त' },
+    { regex: /\bDizziness\b/gi, rep: 'चक्कर आना' },
+    { regex: /\bHeadache\b/gi, rep: 'सिरदर्द' },
+    { regex: /stomach discomfort|stomach upset/gi, rep: 'पेट में बेचैनी' },
+    { regex: /abdominal pain/gi, rep: 'पेट दर्द' },
+    { regex: /liver damage from overdose/gi, rep: 'ओवरडोज से लिवर को नुकसान' },
+    { regex: /liver damage/gi, rep: 'लिवर को नुकसान' },
+    { regex: /severe allergic reaction/gi, rep: 'गंभीर एलर्जी प्रतिक्रिया' },
+    { regex: /allergic reaction/gi, rep: 'एलर्जी प्रतिक्रिया' },
+
+    // General
     { regex: /store below 25°c in a dry place\.? protect from heat, light, and moisture\.?/gi, rep: '२५°C से नीचे सूखी जगह पर रखें। गर्मी, धूप और नमी से सुरक्षित रखें।' },
-    { regex: /keep out of reach of children\.?/gi, rep: 'बच्चों की पहुंच से दूर रखें।' }
+    { regex: /store below 30°c/gi, rep: '३०°C થી નીચે સૂકી જગ્યામાં રાખો' },
+    { regex: /keep out of reach of children\.?/gi, rep: 'बच्चों की पहुंच से दूर रखें।' },
+    { regex: /licensed pharmaceutical manufacturer/gi, rep: 'लाइसेंस प्राप्त फार्मास्युटिकल निर्माता' },
+    { regex: /not applicable as this is a single-ingredient formulation\.?/gi, rep: 'एकल घटक उत्पाद होने के कारण संयोजन लागू नहीं होता।' }
   ]
 };
 
@@ -1808,9 +1969,10 @@ const translateTextWithPhrases = (text, lang) => {
  * Fully translates every field and localizes all digits.
  * @param {object} data
  * @param {string} lang ('en', 'hi', 'gu')
- * @returns {object} Fully translated medicine object
+ * @param {object} options Optional settings: { useAI: boolean }
+ * @returns {object|Promise<object>} Fully translated medicine object
  */
-function translateMedicinePayload(data, lang = 'en') {
+function translateMedicinePayload(data, lang = 'en', options = {}) {
   if (!data) return data;
   if (lang === 'en') {
     if (data._originalEnglish) {
@@ -1876,72 +2038,99 @@ function translateMedicinePayload(data, lang = 'en') {
     if (monoTrans.interactions) {
       translated.interactions = monoTrans.interactions;
     }
-  } else {
-    // 2. Dynamic Fallback: apply universal phrase dictionary to all fields
-    if (translated.medicineName) translated.medicineName = translateTextWithPhrases(translated.medicineName, lang);
-    if (translated.genericName) translated.genericName = translateTextWithPhrases(translated.genericName, lang);
-    if (translated.activeIngredients) translated.activeIngredients = translateTextWithPhrases(translated.activeIngredients, lang);
-    if (translated.category) translated.category = translateTextWithPhrases(translated.category, lang);
-    if (translated.dosageForm) translated.dosageForm = translateTextWithPhrases(translated.dosageForm, lang);
-    if (translated.route) translated.route = translateTextWithPhrases(translated.route, lang);
-    if (translated.manufacturer) translated.manufacturer = translateTextWithPhrases(translated.manufacturer, lang);
-    if (translated.purposeAndUses) translated.purposeAndUses = translateTextWithPhrases(translated.purposeAndUses, lang);
-    if (translated.dosage) translated.dosage = translateTextWithPhrases(translated.dosage, lang);
-    if (translated.dosageReference) translated.dosageReference = translateTextWithPhrases(translated.dosageReference, lang);
-    if (translated.combinationRationale) translated.combinationRationale = translateTextWithPhrases(translated.combinationRationale, lang);
-    if (translated.storage) translated.storage = translateTextWithPhrases(translated.storage, lang);
-    if (translated.missedDose) translated.missedDose = translateTextWithPhrases(translated.missedDose, lang);
-    if (translated.usageInstructions) translated.usageInstructions = translateTextWithPhrases(translated.usageInstructions, lang);
 
-    if (Array.isArray(translated.clinicalUses)) {
-      translated.clinicalUses = translated.clinicalUses.map(u => translateTextWithPhrases(u, lang));
+    const localized = recursivelyLocalizeDigits(translated, lang);
+    localized._originalEnglish = originalEnglish;
+    return localized;
+  }
+
+  // Helper to apply dictionary translation
+  const applyDictionary = (targetObj) => {
+    const trans = JSON.parse(JSON.stringify(targetObj));
+    if (trans.medicineName) trans.medicineName = translateTextWithPhrases(trans.medicineName, lang);
+    if (trans.genericName) trans.genericName = translateTextWithPhrases(trans.genericName, lang);
+    if (trans.activeIngredients) trans.activeIngredients = translateTextWithPhrases(trans.activeIngredients, lang);
+    if (trans.category) trans.category = translateTextWithPhrases(trans.category, lang);
+    if (trans.dosageForm) trans.dosageForm = translateTextWithPhrases(trans.dosageForm, lang);
+    if (trans.route) trans.route = translateTextWithPhrases(trans.route, lang);
+    if (trans.manufacturer) trans.manufacturer = translateTextWithPhrases(trans.manufacturer, lang);
+    if (trans.purposeAndUses) trans.purposeAndUses = translateTextWithPhrases(trans.purposeAndUses, lang);
+    if (trans.dosage) trans.dosage = translateTextWithPhrases(trans.dosage, lang);
+    if (trans.dosageReference) trans.dosageReference = translateTextWithPhrases(trans.dosageReference, lang);
+    if (trans.combinationRationale) trans.combinationRationale = translateTextWithPhrases(trans.combinationRationale, lang);
+    if (trans.storage) trans.storage = translateTextWithPhrases(trans.storage, lang);
+    if (trans.missedDose) trans.missedDose = translateTextWithPhrases(trans.missedDose, lang);
+    if (trans.usageInstructions) trans.usageInstructions = translateTextWithPhrases(trans.usageInstructions, lang);
+
+    if (Array.isArray(trans.clinicalUses)) {
+      trans.clinicalUses = trans.clinicalUses.map(u => translateTextWithPhrases(u, lang));
     }
-    if (Array.isArray(translated.warnings)) {
-      translated.warnings = translated.warnings.map(w => translateTextWithPhrases(w, lang));
-    } else if (typeof translated.warnings === 'string') {
-      translated.warnings = translateTextWithPhrases(translated.warnings, lang);
+    if (Array.isArray(trans.warnings)) {
+      trans.warnings = trans.warnings.map(w => translateTextWithPhrases(w, lang));
+    } else if (typeof trans.warnings === 'string') {
+      trans.warnings = translateTextWithPhrases(trans.warnings, lang);
     }
-    if (Array.isArray(translated.precautions)) {
-      translated.precautions = translated.precautions.map(p => translateTextWithPhrases(p, lang));
-    } else if (typeof translated.precautions === 'string') {
-      translated.precautions = translateTextWithPhrases(translated.precautions, lang);
+    if (Array.isArray(trans.precautions)) {
+      trans.precautions = trans.precautions.map(p => translateTextWithPhrases(p, lang));
+    } else if (typeof trans.precautions === 'string') {
+      trans.precautions = translateTextWithPhrases(trans.precautions, lang);
     }
-    if (translated.sideEffects) {
-      if (typeof translated.sideEffects === 'string') {
-        translated.sideEffects = translateTextWithPhrases(translated.sideEffects, lang);
-      } else if (typeof translated.sideEffects === 'object') {
-        if (Array.isArray(translated.sideEffects.common)) {
-          translated.sideEffects.common = translated.sideEffects.common.map(s => translateTextWithPhrases(s, lang));
+    if (trans.sideEffects) {
+      if (typeof trans.sideEffects === 'string') {
+        trans.sideEffects = translateTextWithPhrases(trans.sideEffects, lang);
+      } else if (typeof trans.sideEffects === 'object') {
+        if (Array.isArray(trans.sideEffects.common)) {
+          trans.sideEffects.common = trans.sideEffects.common.map(s => translateTextWithPhrases(s, lang));
         }
-        if (Array.isArray(translated.sideEffects.serious)) {
-          translated.sideEffects.serious = translated.sideEffects.serious.map(s => translateTextWithPhrases(s, lang));
+        if (Array.isArray(trans.sideEffects.serious)) {
+          trans.sideEffects.serious = trans.sideEffects.serious.map(s => translateTextWithPhrases(s, lang));
         }
       }
     }
-    if (Array.isArray(translated.activeIngredientsList)) {
-      translated.activeIngredientsList = translated.activeIngredientsList.map(item => ({
+    if (Array.isArray(trans.activeIngredientsList)) {
+      trans.activeIngredientsList = trans.activeIngredientsList.map(item => ({
         name: translateTextWithPhrases(item.name, lang),
         strength: toIndicDigits(item.strength, lang),
         class: translateTextWithPhrases(item.class, lang),
         mechanism: translateTextWithPhrases(item.mechanism, lang)
       }));
     }
-    if (translated.overview) {
-      if (translated.overview.primaryUse) translated.overview.primaryUse = translateTextWithPhrases(translated.overview.primaryUse, lang);
-      if (translated.overview.drugClass) translated.overview.drugClass = translateTextWithPhrases(translated.overview.drugClass, lang);
+    if (trans.overview) {
+      if (trans.overview.primaryUse) trans.overview.primaryUse = translateTextWithPhrases(trans.overview.primaryUse, lang);
+      if (trans.overview.drugClass) trans.overview.drugClass = translateTextWithPhrases(trans.overview.drugClass, lang);
     }
-    if (translated.dosageAndUsage) {
-      if (translated.dosageAndUsage.standardDose) translated.dosageAndUsage.standardDose = translateTextWithPhrases(translated.dosageAndUsage.standardDose, lang);
-      if (translated.dosageAndUsage.frequency) translated.dosageAndUsage.frequency = translateTextWithPhrases(translated.dosageAndUsage.frequency, lang);
-      if (translated.dosageAndUsage.duration) translated.dosageAndUsage.duration = translateTextWithPhrases(translated.dosageAndUsage.duration, lang);
-      if (translated.dosageAndUsage.howToTake) translated.dosageAndUsage.howToTake = translateTextWithPhrases(translated.dosageAndUsage.howToTake, lang);
+    if (trans.dosageAndUsage) {
+      if (trans.dosageAndUsage.standardDose) trans.dosageAndUsage.standardDose = translateTextWithPhrases(trans.dosageAndUsage.standardDose, lang);
+      if (trans.dosageAndUsage.frequency) trans.dosageAndUsage.frequency = translateTextWithPhrases(trans.dosageAndUsage.frequency, lang);
+      if (trans.dosageAndUsage.duration) trans.dosageAndUsage.duration = translateTextWithPhrases(trans.dosageAndUsage.duration, lang);
+      if (trans.dosageAndUsage.howToTake) trans.dosageAndUsage.howToTake = translateTextWithPhrases(trans.dosageAndUsage.howToTake, lang);
     }
+    const loc = recursivelyLocalizeDigits(trans, lang);
+    loc._originalEnglish = originalEnglish;
+    return loc;
+  };
+
+  // 2. If AI translation is requested or enabled
+  if (options.useAI) {
+    return (async () => {
+      try {
+        const { translateMedicineWithGemini } = require('./llm');
+        const aiTranslated = await translateMedicineWithGemini(originalEnglish, lang);
+        if (aiTranslated && typeof aiTranslated === 'object') {
+          const merged = { ...translated, ...aiTranslated };
+          merged._originalEnglish = originalEnglish;
+          merged._currentLang = lang;
+          return recursivelyLocalizeDigits(merged, lang);
+        }
+      } catch (e) {
+        console.warn('[ClinicalTranslations AI translation notice]:', e.message || e);
+      }
+      return applyDictionary(translated);
+    })();
   }
 
-  // 3. Final recursive Indic digits pass across all text
-  const localized = recursivelyLocalizeDigits(translated, lang);
-  localized._originalEnglish = originalEnglish; // Preserve pristine original English without Indic digits
-  return localized;
+  // 3. Dynamic Dictionary Fallback
+  return applyDictionary(translated);
 }
 
 module.exports = {

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { Mail, Lock, ArrowLeft, Send, CheckCircle, Eye, EyeOff, KeyRound } from 'lucide-react';
+import BrandLogo from '../components/BrandLogo';
 
 const ForgotPasswordPage = () => {
   const navigate = useNavigate();
@@ -128,6 +129,9 @@ const ForgotPasswordPage = () => {
         
         {/* Header */}
         <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
+          <div style={{ marginBottom: '1.25rem' }}>
+            <BrandLogo size="lg" />
+          </div>
           <h1 style={{ fontSize: '1.75rem', fontWeight: '800', margin: 0 }}>
             {step === 'request' ? 'Reset Password' : 'Create New Password'}
           </h1>

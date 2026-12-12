@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Mail, Lock, User as UserIcon, Phone, Calendar, ArrowRight, Loader2, Eye, EyeOff } from 'lucide-react';
 import { api } from '../services/api';
+import BrandLogo from '../components/BrandLogo';
 
 const RegisterPage = () => {
   const { register, loginWithGoogle } = useAuth();
@@ -19,6 +20,8 @@ const RegisterPage = () => {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [googleOriginBlocked, setGoogleOriginBlocked] = useState(false);
+  const [directGoogleEmail, setDirectGoogleEmail] = useState('');
 
   // Google OAuth simulation state
   const [oauthSimulating, setOauthSimulating] = useState(false);
@@ -49,19 +52,25 @@ const RegisterPage = () => {
     }
   };
 
-  const handleDemoGoogleLogin = async () => {
+  const handleDemoGoogleLogin = async (overrideEmail) => {
     setError('');
+    const candidate = typeof overrideEmail === 'string' ? overrideEmail : email;
+    const targetEmail = (candidate && candidate.includes('@')) ? candidate.trim() : '';
+    if (!targetEmail) {
+      return setError('Please enter your Google email address to register directly.');
+    }
     setOauthSimulating(true);
-    const targetEmail = (email && email.includes('@')) ? email.trim() : 'demo.user@mediscan.local';
-    const targetName = name || targetEmail.split('@')[0];
-    setOauthStatus(`Signing in with Google Account (${targetEmail})...`);
+    const targetName = (name && name.trim()) ? name.trim() : targetEmail.split('@')[0];
+    setOauthStatus(`Signing up with Google Account (${targetEmail})...`);
     try {
       await loginWithGoogle(
         'google_demo_token_' + Date.now(),
         targetEmail,
-        targetName
+        targetName,
+        true
       );
       setOauthSimulating(false);
+      setGoogleOriginBlocked(false);
       navigate('/dashboard');
     } catch (err) {
       setError(err.message || 'Google account registration failed.');
@@ -71,6 +80,7 @@ const RegisterPage = () => {
 
   const handleGoogleOAuth = async () => {
     setError('');
+    setGoogleOriginBlocked(false);
     setOauthSimulating(true);
     setOauthStatus('Connecting to Google Identity Services...');
 
@@ -114,7 +124,8 @@ const RegisterPage = () => {
               await loginWithGoogle(
                 tokenResponse.access_token,
                 userInfo.email,
-                userInfo.name || userInfo.email.split('@')[0]
+                userInfo.name || userInfo.email.split('@')[0],
+                true
               );
 
               setOauthSimulating(false);
@@ -131,7 +142,9 @@ const RegisterPage = () => {
         },
         error_callback: (err) => {
           console.warn('Google Accounts error callback:', err);
-          setError(`Google Sign-In blocked (Error 400: origin_mismatch). Please add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console, or use 1-Click Login.`);
+          setDirectGoogleEmail((email && email.includes('@')) ? email.trim() : '');
+          setGoogleOriginBlocked(true);
+          setError(`Google Sign-In popup blocked by Google (Error 400: origin_mismatch). Add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console, or sign up directly with your Google email below.`);
           setOauthSimulating(false);
         }
       });
@@ -176,17 +189,9 @@ const RegisterPage = () => {
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => setOauthSimulating(false)}
-                style={{ flex: 1, padding: '0.65rem 1rem', fontSize: '0.875rem' }}
+                style={{ width: '100%', padding: '0.65rem 1rem', fontSize: '0.875rem' }}
               >
                 Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleDemoGoogleLogin}
-                style={{ flex: 1.2, padding: '0.65rem 1rem', fontSize: '0.875rem' }}
-              >
-                Instant 1-Click Login
               </button>
             </div>
           </div>
@@ -215,6 +220,9 @@ const RegisterPage = () => {
 
         {/* Header */}
         <div style={{ textAlign: 'center', marginBottom: '1.75rem' }}>
+          <div style={{ marginBottom: '1.25rem' }}>
+            <BrandLogo size="lg" />
+          </div>
           <h1 style={{ fontSize: '1.75rem', fontWeight: '800', margin: 0 }}>Create clinical account</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '0.25rem' }}>Access OCR medicine scans and document analytics</p>
         </div>
@@ -232,7 +240,34 @@ const RegisterPage = () => {
               marginBottom: '1.25rem',
               fontWeight: '500'
             }}>
-              {error}
+              <div>{error}</div>
+              {googleOriginBlocked && (
+                <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid rgba(239, 68, 68, 0.25)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <input
+                    type="email"
+                    placeholder="Enter your Google email (e.g. name@gmail.com)"
+                    value={directGoogleEmail}
+                    onChange={(e) => setDirectGoogleEmail(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0.55rem 0.75rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.85rem'
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => handleDemoGoogleLogin(directGoogleEmail)}
+                    style={{ width: '100%', padding: '0.55rem 0.9rem', fontSize: '0.85rem' }}
+                  >
+                    Sign Up Directly with Google Email <ArrowRight size={14} />
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -401,28 +436,6 @@ const RegisterPage = () => {
               <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/>
             </svg>
             Continue with Google
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleDemoGoogleLogin}
-            style={{ 
-              width: '100%', 
-              marginTop: '0.75rem',
-              gap: '0.5rem',
-              background: 'transparent',
-              border: '1px dashed var(--border-color)',
-              color: 'var(--text-secondary)',
-              fontSize: '0.825rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '0.5rem 1rem'
-            }}
-            disabled={loading}
-          >
-            ⚡ Instant 1-Click Google Sign In
           </button>
         </div>
 

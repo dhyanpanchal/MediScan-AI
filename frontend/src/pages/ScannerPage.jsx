@@ -353,9 +353,17 @@ const ScannerPage = () => {
     setScanLanguage(newLang);
     if (!result) return;
 
-    // Instant authoritative client-side translation
-    const instant = api.translateMedicine(result, newLang);
-    if (instant) setResult(instant);
+    try {
+      setScanTranslating(true);
+      const translated = await api.translateMedicine(result, newLang);
+      if (translated && typeof translated === 'object' && !translated.then) {
+        setResult(translated);
+      }
+    } catch (err) {
+      console.warn('[ScannerPage] Scan language change error:', err.message);
+    } finally {
+      setScanTranslating(false);
+    }
   };
 
   useEffect(() => {
@@ -511,8 +519,14 @@ const ScannerPage = () => {
           let medData = res.data;
           // Automatically translate entire scan result if target language is not English
           if (scanLanguage && scanLanguage !== 'en') {
-            const instant = api.translateMedicine(medData, scanLanguage);
-            if (instant) medData = instant;
+            try {
+              const instant = await api.translateMedicine(medData, scanLanguage);
+              if (instant && typeof instant === 'object' && !instant.then) {
+                medData = instant;
+              }
+            } catch (tErr) {
+              console.warn('[ScannerPage] Auto-translate on scan notice:', tErr.message);
+            }
 
             const medName = medData._originalEnglish?.medicineName || medData.medicineName;
             if (medName) {
@@ -623,8 +637,14 @@ const ScannerPage = () => {
   const handleLanguageChange = async (newLang) => {
     setOutputLanguage(newLang);
     if (nameResult) {
-      const instant = api.translateMedicine(nameResult, newLang);
-      if (instant) setNameResult(instant);
+      try {
+        const instant = await api.translateMedicine(nameResult, newLang);
+        if (instant && typeof instant === 'object' && !instant.then) {
+          setNameResult(instant);
+        }
+      } catch (err) {
+        console.warn('[ScannerPage] Instant search translate notice:', err.message);
+      }
 
       const q = activeSearchQuery || nameQuery.trim() || nameResult.genericName || nameResult.medicineName;
       if (!q) return;
@@ -833,7 +853,7 @@ const ScannerPage = () => {
             </div>
           )}
         </div>
-        <div style={{ marginTop: '24px' }}><MedicalDisclaimer /></div>
+        <div style={{ marginTop: '24px' }}><MedicalDisclaimer lang={outputLanguage} /></div>
       </div>
     );
   };
@@ -1313,7 +1333,7 @@ const ScannerPage = () => {
                   )}
                   
                   <div style={{ marginTop: '28px' }}>
-                    <MedicalDisclaimer />
+                    <MedicalDisclaimer lang={scanLanguage} />
                   </div>
                 </div>
               )}

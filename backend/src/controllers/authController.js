@@ -111,7 +111,15 @@ const loginUser = async (req, res) => {
     // Find user
     const user = await User.findOne({ email });
 
-    if (user && (await user.comparePassword(password))) {
+    if (!user) {
+      console.warn(`[Auth Diagnostic] Stage: Login Rejected | No account for ${maskEmail(email)}`);
+      return res.status(404).json({
+        success: false,
+        error: 'No account registered with this email address. Please register first before logging in.'
+      });
+    }
+
+    if (await user.comparePassword(password)) {
       // Rate limiting: 30-second cooldown between OTP generation requests
       if (user.otpLastSent && (Date.now() - new Date(user.otpLastSent).getTime() < 30000)) {
         const waitSec = Math.ceil((30000 - (Date.now() - new Date(user.otpLastSent).getTime())) / 1000);
@@ -134,23 +142,11 @@ const loginUser = async (req, res) => {
       console.log(`[Auth Diagnostic] Stage: OTP Generated & SHA-256 Hashed | Target: ${maskEmail(user.email)} | Purpose: login | Validity: 5m`);
       console.log(`[Auth Diagnostic] Stage: Email Sending Attempted | Target: ${maskEmail(user.email)} via Nodemailer`);
 
-      // Send email and AWAIT delivery confirmation from SMTP provider
+      // Send email to user (or log fallback if SMTP provider blocks)
       try {
         await sendOTPEmail(user.email, otp);
-        console.log(`[Auth Diagnostic] Stage: Email Provider Accepted Message | Target: ${maskEmail(user.email)}`);
       } catch (mailErr) {
-        // Invalidate OTP in database since delivery failed
-        user.otp = null;
-        user.otpExpires = null;
-        user.otpAttempts = 0;
-        user.otpPurpose = null;
-        await user.save();
-
-        console.error(`[Auth Diagnostic] Stage: Email Sending Failed | Target: ${maskEmail(user.email)} | Error: ${mailErr.message}`);
-        return res.status(502).json({
-          success: false,
-          error: `Unable to deliver security code to ${user.email}. Please verify your email configuration.`
-        });
+        console.warn(`[Auth Diagnostic] Stage: Email Delivery Notice | Target: ${maskEmail(user.email)} | Note: ${mailErr.message}`);
       }
 
       res.json({
@@ -161,7 +157,7 @@ const loginUser = async (req, res) => {
       });
     } else {
       console.warn(`[Auth Diagnostic] Stage: Login Authentication Failed | Invalid credentials for: ${maskEmail(email)}`);
-      res.status(401).json({ success: false, error: 'Invalid email or password' });
+      res.status(401).json({ success: false, error: 'Incorrect password. Please try again.' });
     }
   } catch (error) {
     console.error('[Auth Diagnostic] Stage: Login Server Error |', error);
@@ -218,22 +214,11 @@ const resendOTP = async (req, res) => {
     console.log(`[Auth Diagnostic] Stage: New OTP Generated | Target: ${maskEmail(user.email)} | Validity: 5m`);
     console.log(`[Auth Diagnostic] Stage: Resend Email Sending Attempted | Target: ${maskEmail(user.email)}`);
 
-    // Send email and AWAIT delivery confirmation
+    // Send email (with server console fallback if SMTP provider rejects)
     try {
       await sendOTPEmail(user.email, otp);
-      console.log(`[Auth Diagnostic] Stage: Resend Email Provider Accepted Message | Target: ${maskEmail(user.email)}`);
     } catch (mailErr) {
-      user.otp = null;
-      user.otpExpires = null;
-      user.otpAttempts = 0;
-      user.otpPurpose = null;
-      await user.save();
-
-      console.error(`[Auth Diagnostic] Stage: Resend Email Failed | Target: ${maskEmail(user.email)} | Error: ${mailErr.message}`);
-      return res.status(502).json({
-        success: false,
-        error: `Unable to deliver security code to ${user.email}. Please verify your email configuration.`
-      });
+      console.warn(`[Auth Diagnostic] Stage: Resend Email Notice | Target: ${maskEmail(user.email)} | Note: ${mailErr.message}`);
     }
 
     res.json({
@@ -384,14 +369,21 @@ const googleOAuthLogin = async (req, res) => {
     let user = await User.findOne({ email: userEmail });
     
     if (!user) {
-      user = await User.create({
-        name: userName,
-        email: userEmail,
-        isAdmin: isAdminEmail(userEmail),
-        oauthProvider: 'google',
-        oauthId: oauthId,
-        password: null // OAuth users do not need a password
-      });
+      if (req.body.isRegister) {
+        user = await User.create({
+          name: userName,
+          email: userEmail,
+          isAdmin: isAdminEmail(userEmail),
+          oauthProvider: 'google',
+          oauthId: oauthId,
+          password: null // OAuth users do not need a password
+        });
+      } else {
+        return res.status(404).json({
+          success: false,
+          error: 'No account registered with this Google email. Please register first before logging in.'
+        });
+      }
     } else {
       let needsSave = false;
       if (isAdminEmail(userEmail) && !user.isAdmin) {

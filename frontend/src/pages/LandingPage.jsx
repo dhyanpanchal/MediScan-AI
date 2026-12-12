@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Pill, FileText, LayoutDashboard, ArrowRight, ShieldCheck, Stethoscope, ChevronRight, Activity, Cpu, Sun, Moon } from 'lucide-react';
+import { Pill, FileText, LayoutDashboard, ArrowRight, ShieldCheck, Stethoscope, ChevronRight, Activity, Cpu, Globe, Sun, Moon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
 
@@ -46,40 +46,29 @@ const LandingPage = () => {
           {/* Nav Actions */}
           <nav className="landing-nav-actions" aria-label="Site navigation">
             <button
+              type="button"
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className="btn btn-secondary landing-nav-btn"
-              style={{
-                width: '38px',
-                minWidth: '38px',
-                padding: 0,
-                borderRadius: '8px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: 'var(--bg-card)',
-                border: '1px solid var(--border-color)',
-                color: 'var(--text-primary)',
-                cursor: 'pointer'
-              }}
+              className={`landing-theme-toggle ${theme === 'dark' ? 'is-dark' : 'is-light'}`}
               title={theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
-              aria-label="Toggle theme"
+              aria-label={theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+              aria-pressed={theme === 'dark'}
             >
-              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+              <Sun
+                size={17}
+                strokeWidth={2.2}
+                className="theme-icon theme-icon-sun"
+                aria-hidden="true"
+              />
+              <Moon
+                size={17}
+                strokeWidth={2.2}
+                className="theme-icon theme-icon-moon"
+                aria-hidden="true"
+              />
             </button>
-            {user ? (
-              <Link to="/dashboard" className="btn btn-primary landing-nav-btn">
-                Dashboard <ChevronRight size={15} aria-hidden="true" style={{ marginLeft: '4px' }} />
-              </Link>
-            ) : (
-              <>
-                <Link to="/login" className="btn btn-secondary landing-nav-btn" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}>
-                  Log In
-                </Link>
-                <Link to="/register" className="btn btn-primary landing-nav-btn">
-                  Get Started
-                </Link>
-              </>
-            )}
+            <Link to="/dashboard" className="btn btn-primary landing-nav-btn">
+              Dashboard <ChevronRight size={15} aria-hidden="true" style={{ marginLeft: '4px' }} />
+            </Link>
           </nav>
         </div>
       </header>
@@ -149,15 +138,15 @@ const LandingPage = () => {
 
         {/* CTA Buttons */}
         <div className="landing-cta-group" style={{ marginTop: '1.5rem' }}>
-          <Link to={user ? "/dashboard" : "/register"} className="btn btn-primary" style={{
+          <Link to="/dashboard" className="btn btn-primary" style={{
             padding: 'clamp(0.75rem, 2vw, 1rem) clamp(1.5rem, 4vw, 2.5rem)',
             fontSize: 'clamp(0.95rem, 2vw, 1.1rem)',
             borderRadius: '8px',
             boxShadow: '0 8px 32px rgba(139,92,246,0.35)'
           }}>
-            {user ? 'Open Workspace' : 'Start Analyzing Free'} <ArrowRight size={18} aria-hidden="true" />
+            Open Workspace <ArrowRight size={18} aria-hidden="true" />
           </Link>
-          <Link to={user ? "/scanner" : "/login"} className="btn btn-secondary" style={{
+          <Link to="/scanner" className="btn btn-secondary" style={{
             padding: 'clamp(0.75rem, 2vw, 1rem) clamp(1.5rem, 4vw, 2.5rem)',
             fontSize: 'clamp(0.95rem, 2vw, 1.1rem)',
             borderRadius: '8px',
@@ -171,7 +160,7 @@ const LandingPage = () => {
 
         {/* Trust pills */}
         <div className="landing-trust-pills" style={{ marginTop: '2rem', color: 'var(--text-muted)', fontSize: 'clamp(0.8rem, 2vw, 0.9rem)', fontWeight: '600' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Cpu size={14} aria-hidden="true" /> Multimodal AI Vision</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Globe size={14} aria-hidden="true" /> Multimodal AI Vision</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Activity size={14} aria-hidden="true" /> Real-time Processing</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><ShieldCheck size={14} aria-hidden="true" /> Privacy-Aware Design</div>
         </div>

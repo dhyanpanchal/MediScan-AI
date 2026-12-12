@@ -184,6 +184,12 @@ function simplifyMedicalJargon(str) {
 function validateAndCleanFields(data) {
   // Helper to clean individual text fields
   const cleanField = (val, fieldName) => {
+    if (fieldName === 'unit') {
+      if (!val || typeof val !== 'string') return '';
+      const lower = val.trim().toLowerCase();
+      if (['not available', 'none', 'n/a', 'null', 'undefined', ''].includes(lower)) return '';
+      return val.trim();
+    }
     if (!val || typeof val !== 'string') return 'Not Available';
     let cleaned = val.trim();
     
@@ -394,8 +400,16 @@ function validateAndCleanFields(data) {
         type: 'danger',
         message: msg
       })),
-      recommendations: cleanedTests.filter(t => t.lifestyle_changes.length).flatMap(t => t.lifestyle_changes).join('\n') || 'Consult your physician',
-      doctorNotes: [],
+      recommendations:
+        cleanedTests.filter(t => t.lifestyle_changes.length).flatMap(t => t.lifestyle_changes).join('\n') ||
+        (cleanedCardAnalysis.positive_findings.length > 0 ? cleanedCardAnalysis.positive_findings.join('\n') : 'Consult your physician'),
+      doctorNotes: Array.from(
+        new Set(
+          cleanedTests
+            .flatMap(t => [t.common_treatments, t.when_to_see_doctor])
+            .filter(v => v && v !== 'Not Available')
+        )
+      ),
       hasLabValues: cleanedTests.length > 0,
       hasCriticalFindings: cleanedCardAnalysis.critical_alerts.length > 0 && !cleanedCardAnalysis.critical_alerts[0]?.toLowerCase()?.includes('no immediate emergency'),
       ocrConfidence: data.ocrConfidence || 95,
@@ -589,6 +603,11 @@ const extractReportDetails = async (rawReportText) => {
   const prompt = `
     You are a medical data extraction assistant.
     Read the following raw text from a medical report and extract all patient details and test values.
+    CRITICAL RULES:
+    - Extract patient_information and report_information ONLY if explicitly written in the raw text.
+    - NEVER invent, guess, or use placeholder/example values (such as "John Doe", "35", "Male", "Dr. Alan Green", or made-up dates).
+    - If a field is not explicitly present in the raw text, you MUST return "Not Available".
+    - If the document is a clinical/disease/consultation/imaging report without numeric lab rows (for example, Dental Caries, Oral Cancer, Diabetes, etc.), you MUST still populate "tests" with at least one entry for the main condition/finding (test_name = condition name, value = "Condition Documented" or key finding, unit = "", reference_range = "Clinical Finding", status = "High" or "Normal") AND populate "clinical_context" with the document's overview, causes, symptoms, diagnosis, treatments, prevention, and when_to_see_doctor.
     Return ONLY a valid JSON object matching the schema below. Do not include markdown code block formatting in your response.
 
     {
@@ -615,7 +634,16 @@ const extractReportDetails = async (rawReportText) => {
           "reference_range": "string (or empty string if not available)",
           "status": "string (one of: Normal, Low, High, Critical Low, Critical High, Unknown)"
         }
-      ]
+      ],
+      "clinical_context": {
+        "overview": "string (summary of the condition/report if present, or empty string)",
+        "causes": ["string"],
+        "symptoms": ["string"],
+        "diagnosis": ["string"],
+        "treatments": ["string"],
+        "prevention": ["string"],
+        "when_to_see_doctor": "string (or empty string)"
+      }
     }
 
     Raw text:
@@ -647,6 +675,7 @@ const analyzeReportDetails = async (extractedJson) => {
     Explain everything in very simple language.
     Avoid complex medical terminology unless necessary, and always explain medical terms in simple language.
     Never diagnose diseases with certainty, never prescribe medicines, never replacing doctor's advice.
+    Copy report_information and patient_information verbatim from the JSON input; NEVER invent or fill in missing ("Not Available") patient, doctor, hospital, or date fields.
     
     For each test in the input tests array, you MUST generate:
     - severity: Very Mild, Mild, Moderate, High, Severe, Critical, or empty string if normal/unknown
@@ -667,7 +696,7 @@ const analyzeReportDetails = async (extractedJson) => {
       - summary: Patient-friendly overall summary
     - positive_findings: list of normal findings
     - abnormal_findings: list of abnormal findings
-    - critical_alerts: list of dangerous values / alerts, or "No immediate emergency findings detected based only on this report."
+    - critical_alerts: list of dangerous values / urgent alerts. Only include "No immediate emergency findings detected based only on this report." if health_score is between 85 and 100 and there are no critical alerts; otherwise return an empty array [] if there are no specific critical alerts.
     - questions_for_doctor: 5 helpful questions patient can ask doctor
     - disclaimer: "This AI-generated analysis is for educational purposes only. It is not a medical diagnosis or a substitute for professional medical advice. Always consult a qualified healthcare professional for diagnosis and treatment."
 
@@ -745,9 +774,25 @@ const analyzeMedicalReport = async (rawReportText) => {
     }
   }
 
-  // Use Mock Fallback Engine if AI failed
-  if (!result) {
-    result = generateMockReportAnalysis(rawReportText);
+  // Use Mock Fallback Engine if AI failed or returned empty tests on a document with clinical content
+  if (!result || !Array.isArray(result.tests) || result.tests.length === 0) {
+    const fallback = generateMockReportAnalysis(rawReportText);
+    if (!result) {
+      result = fallback;
+    } else if (Array.isArray(fallback.tests) && fallback.tests.length > 0) {
+      result = {
+        ...result,
+        overall_summary:
+          result.overall_summary?.summary && !/no specific laboratory or clinical test values/i.test(result.overall_summary.summary)
+            ? result.overall_summary
+            : fallback.overall_summary,
+        tests: fallback.tests,
+        positive_findings: result.positive_findings?.length ? result.positive_findings : fallback.positive_findings,
+        abnormal_findings: result.abnormal_findings?.length ? result.abnormal_findings : fallback.abnormal_findings,
+        critical_alerts: result.critical_alerts?.length ? result.critical_alerts : fallback.critical_alerts,
+        questions_for_doctor: result.questions_for_doctor?.length ? result.questions_for_doctor : fallback.questions_for_doctor
+      };
+    }
   }
 
   // Run through Field Validation Engine
@@ -1022,27 +1067,36 @@ function generateMockReportAnalysis(text) {
   const normalizedText = (text || '').toLowerCase();
   const lines = (text || '').split('\n').map(line => line.trim()).filter(Boolean);
 
-  // 1. Detect Report Type
-  let reportType = 'Other Medical Documents';
-  if (normalizedText.includes('dental') || normalizedText.includes('dentist') || normalizedText.includes('oral') || normalizedText.includes('gingivitis') || normalizedText.includes('caries') || normalizedText.includes('tooth') || normalizedText.includes('teeth')) {
-    reportType = 'Dental Report';
-  } else if (normalizedText.includes('cbc') || normalizedText.includes('hemoglobin') || normalizedText.includes('wbc') || normalizedText.includes('platelet')) {
-    reportType = 'CBC Report';
-  } else if (normalizedText.includes('lipid') || normalizedText.includes('cholesterol') || normalizedText.includes('triglycerides')) {
-    reportType = 'Lipid Profile';
-  } else {
-    reportType = 'Blood Test Report';
-  }
+  // 1. Detect if this is a structured Disease / Educational Report (e.g. Oral Cancer, Dental Caries, etc.)
+  const isEducationalDiseaseReport =
+    normalizedText.includes('disease report no.') ||
+    normalizedText.includes('disease name') ||
+    (normalizedText.includes('overview') && normalizedText.includes('signs and symptoms')) ||
+    normalizedText.includes('oral cancer') ||
+    normalizedText.includes('mouth cancer');
 
-  // 2. Patient details
+  // Helper to extract section lines between headings
+  const extractSection = (headingRegex, stopRegex) => {
+    const startIdx = lines.findIndex(l => headingRegex.test(l));
+    if (startIdx === -1) return [];
+    const collected = [];
+    for (let i = startIdx + 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (stopRegex.test(line)) break;
+      if (/^(educational health information|page \d+)/i.test(line)) continue;
+      collected.push(line.replace(/^[•\-\*]\s*/, '').trim());
+    }
+    return collected.filter(Boolean);
+  };
+
+  // 2. Patient details (strictly from report text only)
   let name = 'Not Available';
   let age = 'Not Available';
   let gender = 'Not Available';
   let patientId = 'Not Available';
   let reportDate = 'Not Available';
   let physicianName = 'Not Available';
-  
-  // Reuse the line-by-line parsing from original mock logic
+
   for (const line of lines) {
     const cleanLine = line.replace(/^[«*+•\-\s]+/, '').trim();
     const cleanLower = cleanLine.toLowerCase();
@@ -1057,22 +1111,144 @@ function generateMockReportAnalysis(text) {
       return null;
     };
 
-    if (cleanLower.startsWith('name') || cleanLower.startsWith('patient name')) {
-      name = getValAfterColon('name') || getValAfterColon('patient name') || name;
-    } else if (cleanLower.startsWith('age')) {
+    if (cleanLower.startsWith('patient name') || cleanLower.startsWith('name:')) {
+      name = getValAfterColon('patient name') || getValAfterColon('name') || name;
+    } else if (cleanLower.startsWith('age:') || cleanLower.startsWith('age ')) {
       age = getValAfterColon('age') || age;
     } else if (cleanLower.startsWith('gender') || cleanLower.startsWith('sex')) {
       gender = getValAfterColon('gender') || getValAfterColon('sex') || gender;
-    } else if (cleanLower.startsWith('patient id') || cleanLower.startsWith('id')) {
+    } else if (cleanLower.startsWith('patient id') || cleanLower.startsWith('id:')) {
       patientId = getValAfterColon('patient id') || getValAfterColon('id') || patientId;
-    } else if (cleanLower.startsWith('report date') || cleanLower.startsWith('date')) {
+    } else if (cleanLower.startsWith('report date') || cleanLower.startsWith('date:')) {
       reportDate = getValAfterColon('report date') || getValAfterColon('date') || reportDate;
     } else if (cleanLower.startsWith('physician') || cleanLower.startsWith('doctor') || cleanLower.startsWith('dr.')) {
       physicianName = getValAfterColon('physician') || getValAfterColon('doctor') || getValAfterColon('dr.') || physicianName;
     }
   }
 
-  // Construct mock tests list
+  if (isEducationalDiseaseReport) {
+    const diseaseNameLine = lines.find(l => /^disease name\b/i.test(l));
+    let diseaseName = diseaseNameLine
+      ? diseaseNameLine.replace(/^disease name[:\s]*/i, '').trim()
+      : '';
+    if (!diseaseName) {
+      if (normalizedText.includes('oral cancer') || normalizedText.includes('mouth cancer')) {
+        diseaseName = 'Oral Cancer (Mouth Cancer)';
+      } else {
+        const titleCandidate = lines.find(
+          l => l.length > 3 && l.length < 80 && !/^(educational health|page \d+|disease report)/i.test(l)
+        );
+        diseaseName = titleCandidate || 'Clinical Condition Report';
+      }
+    }
+
+    const categoryLine = lines.find(l => /^category\b/i.test(l));
+    const category = categoryLine ? categoryLine.replace(/^category[:\s]*/i, '').trim() : '';
+
+    const stopAll = /^(overview|causes and risk factors|signs and symptoms|diagnosis|treatment and management|prevention|when to seek medical help)\b/i;
+    const overviewLines = extractSection(/^overview$/i, stopAll);
+    const causes = extractSection(/^causes and risk factors$/i, stopAll);
+    const symptoms = extractSection(/^signs and symptoms$/i, stopAll);
+    const diagnosis = extractSection(/^diagnosis$/i, stopAll);
+    const treatments = extractSection(/^treatment and management$/i, stopAll);
+    const prevention = extractSection(/^prevention$/i, stopAll);
+    const helpLine = lines.find(l => /^when to seek medical help[:\s]*/i.test(l));
+    const whenToSeekHelp = helpLine
+      ? helpLine.replace(/^when to seek medical help[:\s]*/i, '').trim()
+      : 'Consult a qualified specialist promptly if symptoms persist or worsen.';
+
+    const isSeriousCondition = /cancer|carcinoma|tumor|tumour|malignancy|leukemia|lymphoma|stroke|sepsis/i.test(
+      `${diseaseName} ${normalizedText}`
+    );
+
+    const healthScore = isSeriousCondition ? 58 : 75;
+    const healthStatus = isSeriousCondition ? 'Needs Attention' : 'Fair';
+    const overallRisk = isSeriousCondition ? 'High' : 'Low';
+    const overviewText =
+      overviewLines.join(' ') ||
+      `This document provides clinical information regarding ${diseaseName}.`;
+
+    const extractedTests = [
+      {
+        test_name: diseaseName,
+        value: isSeriousCondition ? 'High Clinical Priority' : 'Condition Identified',
+        unit: '',
+        reference_range: 'Consult Specialist',
+        status: isSeriousCondition ? 'Critical High' : 'High',
+        severity: isSeriousCondition ? 'High' : 'Mild',
+        simple_explanation: overviewText,
+        possible_causes: causes.length > 0 ? causes : ['Refer to clinical risk factors in report'],
+        common_symptoms: symptoms.length > 0 ? symptoms : ['Refer to documented signs and symptoms'],
+        recommended_foods: [],
+        lifestyle_changes: prevention.length > 0 ? prevention : ['Follow specialist preventive guidance'],
+        common_treatments:
+          treatments.length > 0
+            ? `${treatments.join('; ')}. Only a qualified healthcare professional can determine the correct treatment.`
+            : 'Only a qualified healthcare professional can determine the correct treatment.',
+        recovery_time: 'Depends on stage and treatment',
+        when_to_see_doctor: whenToSeekHelp
+      }
+    ];
+
+    const criticalAlerts = isSeriousCondition
+      ? [whenToSeekHelp]
+      : (healthScore >= 85 && healthScore <= 100
+          ? ['No immediate emergency findings detected based only on this report.']
+          : []);
+
+    return {
+      report_information: {
+        report_type: category ? `${category} Report` : `${diseaseName} Report`,
+        hospital_name: 'Not Available',
+        laboratory_name: 'Not Available',
+        doctor_name: physicianName,
+        report_date: reportDate,
+        collection_date: 'Not Available',
+        reference_number: 'Not Available'
+      },
+      patient_information: {
+        patient_name: name,
+        age,
+        gender,
+        patient_id: patientId
+      },
+      overall_summary: {
+        health_score: healthScore,
+        health_status: healthStatus,
+        overall_risk: overallRisk,
+        summary: overviewText
+      },
+      tests: extractedTests,
+      positive_findings: prevention.length > 0 ? prevention : [],
+      abnormal_findings: symptoms.length > 0 ? symptoms : [diseaseName],
+      critical_alerts: criticalAlerts,
+      questions_for_doctor: [
+        `What diagnostic tests (e.g., ${diagnosis[0] || 'clinical evaluation'}) are recommended for ${diseaseName}?`,
+        'What are the most appropriate treatment options for this condition?',
+        'What warning signs require immediate medical attention?',
+        'What lifestyle or preventive steps should be followed?',
+        'When should a follow-up specialist visit be scheduled?'
+      ],
+      disclaimer:
+        'This AI-generated analysis is for educational purposes only. It is not a medical diagnosis or a substitute for professional medical advice. Always consult a qualified healthcare professional for diagnosis and treatment.'
+    };
+  }
+
+  // 3. Detect Lab / Clinical Report Type (check cancer/oncology before dental)
+  let reportType = 'Other Medical Documents';
+  if (normalizedText.includes('cancer') || normalizedText.includes('carcinoma') || normalizedText.includes('oncology') || normalizedText.includes('biopsy')) {
+    reportType = 'Oncology Report';
+  } else if (normalizedText.includes('dental') || normalizedText.includes('dentist') || normalizedText.includes('gingivitis') || normalizedText.includes('caries') || normalizedText.includes('tooth') || normalizedText.includes('teeth')) {
+    reportType = 'Dental Report';
+  } else if (normalizedText.includes('cbc') || normalizedText.includes('hemoglobin') || normalizedText.includes('wbc') || normalizedText.includes('platelet')) {
+    reportType = 'CBC Report';
+  } else if (normalizedText.includes('lipid') || normalizedText.includes('cholesterol') || normalizedText.includes('triglycerides')) {
+    reportType = 'Lipid Profile';
+  } else {
+    reportType = 'Blood Test Report';
+  }
+
+  // Construct mock tests list for standard lab reports
   const mockTests = [];
   if (reportType === 'Dental Report') {
     mockTests.push({
@@ -1142,18 +1318,18 @@ function generateMockReportAnalysis(text) {
   return {
     report_information: {
       report_type: reportType,
-      hospital_name: 'City Health General Hospital',
-      laboratory_name: 'MediScan Diagnostic Labs',
-      doctor_name: physicianName !== 'Not Available' ? physicianName : 'Dr. Alan Green',
-      report_date: reportDate !== 'Not Available' ? reportDate : '07/28/2026',
-      collection_date: '07/27/2026',
-      reference_number: 'REF-2026-98754'
+      hospital_name: 'Not Available',
+      laboratory_name: 'Not Available',
+      doctor_name: physicianName,
+      report_date: reportDate,
+      collection_date: 'Not Available',
+      reference_number: 'Not Available'
     },
     patient_information: {
-      patient_name: name !== 'Not Available' ? name : 'John Doe',
-      age: age !== 'Not Available' ? age : '35',
-      gender: gender !== 'Not Available' ? gender : 'Male',
-      patient_id: patientId !== 'Not Available' ? patientId : 'PT-54210'
+      patient_name: name,
+      age: age,
+      gender: gender,
+      patient_id: patientId
     },
     overall_summary: {
       health_score: healthScore,
@@ -1164,7 +1340,11 @@ function generateMockReportAnalysis(text) {
     tests: mockTests,
     positive_findings: positive.length > 0 ? positive : ['Basic blood indices are normal.'],
     abnormal_findings: abnormal.length > 0 ? abnormal : [],
-    critical_alerts: alerts.length > 0 ? alerts : ['No immediate emergency findings detected based only on this report.'],
+    critical_alerts: alerts.length > 0
+      ? alerts
+      : (healthScore >= 85 && healthScore <= 100
+          ? ['No immediate emergency findings detected based only on this report.']
+          : []),
     questions_for_doctor: [
       'What dietary changes can help improve my results?',
       'Do I need to take any medication or supplements?',
@@ -1189,305 +1369,651 @@ const translateReport = async (reportData, targetLanguage) => {
     return reportData;
   }
 
-  if (aiInstance) {
+  const { client } = getGeminiClient();
+  if (client) {
     try {
       console.log(`Sending report data for translation to ${targetLanguage} using Gemini API...`);
-      const prompt = `
-        You are an expert medical translator. Translate the following structured medical report JSON into ${targetLanguage}.
-        Maintain the exact same JSON keys and structure. Only translate the string values or array values representing medical terms, summaries, histories, alerts, recommendations, notes, and clinical statuses.
-        
-        IMPORTANT: The input report contains a "cardAnalysis" property and legacy standard properties. You MUST translate both the standard properties and all string values inside the "cardAnalysis" nested JSON structure into very simple, everyday, easy-to-understand terms in ${targetLanguage}. Avoid complex biological/medical terms in the target language. Use words that a layperson/patient in that region would easily understand. Do not alter the keys of the JSON object.
-        
-        Keep patient names, doctor names, numeric values, units, reference range formats, dates, and IDs exactly as they are or in their standard local/transliterated representation if appropriate, but translate the clinical descriptions, labels, and summaries fully so a native ${targetLanguage} speaker can easily understand.
-        
-        Do not output any markdown code block wrapper. Just output the raw translated JSON matching the input schema exactly.
-        
-        Here is the JSON to translate:
-        ${JSON.stringify(reportData)}
-      `;
 
-      const response = await aiInstance.models.generateContent({
-        model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
+      // Build a compact extraction of only the translatable text fields to avoid token limits
+      // while ensuring ALL content text is translated
+      const translatable = {
+        summary: reportData.summary,
+        recommendations: reportData.recommendations,
+        doctorNotes: reportData.doctorNotes,
+        criticalAlerts: reportData.criticalAlerts,
+        keyFindings: reportData.keyFindings,
+        medicalHistory: reportData.medicalHistory,
+        symptoms: reportData.symptoms,
+        cardAnalysis: reportData.cardAnalysis
+          ? {
+              overall_summary: reportData.cardAnalysis.overall_summary
+                ? {
+                    health_status: reportData.cardAnalysis.overall_summary.health_status,
+                    overall_risk: reportData.cardAnalysis.overall_summary.overall_risk,
+                    summary: reportData.cardAnalysis.overall_summary.summary,
+                    health_score: reportData.cardAnalysis.overall_summary.health_score
+                  }
+                : undefined,
+              tests: reportData.cardAnalysis.tests
+                ? reportData.cardAnalysis.tests.map(t => ({
+                    test_name: t.test_name,
+                    value: t.value,
+                    unit: t.unit,
+                    reference_range: t.reference_range,
+                    status: t.status,
+                    simple_explanation: t.simple_explanation
+                  }))
+                : undefined,
+              clinical_notes: reportData.cardAnalysis.clinical_notes,
+              patient_information: reportData.cardAnalysis.patient_information,
+              report_information: reportData.cardAnalysis.report_information
+            }
+          : undefined
+      };
+
+      const prompt = `You are an expert medical translator. Translate ALL text content in the following JSON into simple, easy-to-understand ${targetLanguage} that any patient can read.
+
+RULES:
+- Keep ALL JSON keys exactly as they are (do NOT translate keys)
+- Translate EVERY string value and every string inside arrays into ${targetLanguage}
+- health_status (e.g. "Needs Attention", "Normal", "Critical") MUST be translated
+- overall_risk (e.g. "Medium", "Low", "High") MUST be translated  
+- summary, criticalAlerts items, recommendations, doctorNotes, keyFindings, simple_explanation — ALL must be fully translated
+- clinical_notes content must be fully translated — no English left
+- Use simple everyday words a patient (not a doctor) can understand
+- Keep patient names, doctor names, numeric values, units (mg, mmHg etc.), dates, IDs unchanged
+- reference_range values: keep numbers/units, only translate descriptive words if any
+- Return ONLY valid raw JSON with no markdown code fences (no \`\`\`json)
+
+JSON to translate:
+${JSON.stringify(translatable)}`;
+
+      const responseText = await callGemini([prompt], 'application/json');
+      if (responseText) {
+        let cleaned = responseText.trim();
+        if (cleaned.startsWith('```')) {
+          cleaned = cleaned.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
         }
-      });
-
-      const responseText = response.text || response.candidates?.[0]?.content?.parts?.[0]?.text;
-      return JSON.parse(responseText.trim());
+        const translated = JSON.parse(cleaned);
+        if (translated && typeof translated === 'object') {
+          // Merge translated fields back into the original reportData (preserve _id, userId, etc.)
+          const merged = {
+            ...reportData,
+            summary: translated.summary ?? reportData.summary,
+            recommendations: translated.recommendations ?? reportData.recommendations,
+            doctorNotes: translated.doctorNotes ?? reportData.doctorNotes,
+            criticalAlerts: translated.criticalAlerts ?? reportData.criticalAlerts,
+            keyFindings: translated.keyFindings ?? reportData.keyFindings,
+            medicalHistory: translated.medicalHistory ?? reportData.medicalHistory,
+            symptoms: translated.symptoms ?? reportData.symptoms,
+            cardAnalysis: reportData.cardAnalysis && translated.cardAnalysis
+              ? {
+                  ...reportData.cardAnalysis,
+                  overall_summary: translated.cardAnalysis.overall_summary
+                    ? { ...reportData.cardAnalysis.overall_summary, ...translated.cardAnalysis.overall_summary }
+                    : reportData.cardAnalysis.overall_summary,
+                  tests: translated.cardAnalysis.tests && reportData.cardAnalysis.tests
+                    ? reportData.cardAnalysis.tests.map((t, i) => ({
+                        ...t,
+                        ...(translated.cardAnalysis.tests[i] || {})
+                      }))
+                    : reportData.cardAnalysis.tests,
+                  clinical_notes: translated.cardAnalysis.clinical_notes ?? reportData.cardAnalysis.clinical_notes
+                }
+              : reportData.cardAnalysis
+          };
+          return merged;
+        }
+      }
     } catch (error) {
-      console.error(`Gemini report translation to ${targetLanguage} failed, falling back to mock:`, error);
+      console.error(`Gemini report translation to ${targetLanguage} failed, falling back to mock:`, error.message || error);
     }
   }
 
   // Fallback translation
-  return generateMockTranslation(reportData, targetLanguage);
+  return await generateMockTranslation(reportData, targetLanguage);
 };
 
 /**
- * Generates local mock translation for testing and fallback scenarios.
+ * Translates medicine analysis JSON using Gemini AI into natural Gujarati or Hindi.
+ * Translates every single field: title/brand name, generic name, active ingredients,
+ * dosage form, route, manufacturer, clinical purpose, uses, dosage instructions,
+ * warnings, side effects, storage, and converts numbers to Gujarati/Hindi digits.
+ * 
+ * @param {object} medicineData - The medicine data.
+ * @param {string} targetLanguage - 'gu' for Gujarati, 'hi' for Hindi.
+ * @returns {Promise<object|null>} - Translated medicine data or null if AI translation fails.
+ */
+const translateMedicineWithGemini = async (medicineData, targetLanguage) => {
+  if (!targetLanguage || targetLanguage === 'en' || targetLanguage.toLowerCase() === 'english') {
+    return medicineData;
+  }
+
+  const langCode = targetLanguage.toLowerCase().startsWith('gu') ? 'gu' : (targetLanguage.toLowerCase().startsWith('hi') ? 'hi' : targetLanguage);
+  const langName = langCode === 'gu' ? 'Gujarati' : (langCode === 'hi' ? 'Hindi' : targetLanguage);
+  const numSystem = langCode === 'gu' ? 'Gujarati numerals (૦-૯)' : 'Hindi numerals (०-९)';
+
+  const { client, model } = getGeminiClient();
+  if (client) {
+    try {
+      console.log(`Sending medicine data for translation to ${langName} using Gemini API (${model})...`);
+      const prompt = `You are an expert clinical pharmacologist and medical translator.
+Translate the following medicine analysis JSON data completely into natural, clear, patient-friendly ${langName}.
+Every string and array field must be translated into ${langName}:
+- medicineName: Translate/transliterate the brand and formulation name into ${langName} script alongside the English brand in parentheses (e.g., "ડોલો-૬૫૦ (Dolo-650)" or "એસીનેક્સ્ટ પી (Acenext P)").
+- genericName: Translate generic name into ${langName} (e.g., "પેરાસિટામોલ ટેબ્લેટ્સ આઈપી ૬૫૦ મિગ્રા").
+- activeIngredients: Translate active ingredients into ${langName}.
+- activeIngredientsList: In each item, translate name, class, and mechanism into ${langName}, and convert strength numbers to ${numSystem}.
+- category: Translate drug classification into layperson-friendly ${langName}.
+- dosageForm: Translate form into ${langName} (e.g., "ટેબ્લેટ / ગોળી", "કેપ્સ્યુલ", "ઇન્જેક્શન", "આઈ ડ્રોપ્સ").
+- route: Translate route of administration into ${langName} (e.g., "મોં દ્વારા (Oral)", "શ્વસન દ્વારા (Inhalation)").
+- manufacturer: Transliterate manufacturer name into ${langName}.
+- purposeAndUses: Fully translate clinical purpose and description into simple, understandable ${langName}.
+- clinicalUses: Array of clinical indications translated into ${langName}.
+- dosage: Translate dosage precautions and instructions into ${langName}.
+- dosageReference: Translate standard reference dosage into ${langName}.
+- usageInstructions: Translate usage instructions into ${langName}.
+- combinationRationale: Translate synergy / combination rationale into ${langName} if present.
+- warnings: Array or string of critical warnings translated into ${langName}.
+- precautions: Array or string of precautions translated into ${langName}.
+- sideEffects: Both common and serious side effects translated into ${langName}.
+- storage: Storage instructions translated into ${langName}.
+- missedDose: Guidance on missed dose translated into ${langName}.
+- overview: Translate primaryUse and drugClass into ${langName}.
+- dosageAndUsage: Translate standardDose, frequency, duration, and howToTake into ${langName}.
+
+ALL numeric digits (0-9) inside strings, strengths, times, and dosages must be converted to ${numSystem}.
+Keep JSON keys and structure identical. Do not alter any key names.
+Return ONLY valid raw JSON without any markdown code block fences (no \`\`\`json).
+
+Here is the JSON to translate:
+${JSON.stringify(medicineData)}`;
+
+      const text = await callGemini(prompt, 'application/json');
+      if (text) {
+        let cleaned = text.trim();
+        if (cleaned.startsWith('```')) {
+          cleaned = cleaned.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
+        }
+        const parsed = JSON.parse(cleaned);
+        if (parsed && typeof parsed === 'object') {
+          return parsed;
+        }
+      }
+    } catch (error) {
+      console.error(`Gemini medicine translation to ${langName} failed:`, error.message || error);
+    }
+  }
+
+  return null;
+};
+
+const gtxTranslationCache = new Map();
+
+async function translateViaGoogleGTX(text, langKey) {
+  if (!text || typeof text !== 'string') return text;
+  const trimmed = text.trim();
+  if (!trimmed || !/[a-zA-Z]/.test(trimmed)) return text;
+
+  const cacheKey = `${langKey}:${trimmed}`;
+  if (gtxTranslationCache.has(cacheKey)) {
+    return gtxTranslationCache.get(cacheKey);
+  }
+
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(langKey)}&dt=t&q=${encodeURIComponent(trimmed)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return text;
+    const json = await res.json();
+    if (Array.isArray(json) && Array.isArray(json[0])) {
+      const translated = json[0]
+        .map(chunk => (Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''))
+        .join('')
+        .trim();
+      if (translated) {
+        if (gtxTranslationCache.size > 2000) gtxTranslationCache.clear();
+        gtxTranslationCache.set(cacheKey, translated);
+        return translated;
+      }
+    }
+  } catch (err) {
+    console.warn(`[GTX Translate Fallback] Failed for "${trimmed.slice(0, 40)}...":`, err.message);
+  }
+  return text;
+}
+
+/**
+ * Generates full translation for fallback scenarios using local clinical dictionaries + Google Translate GTX.
  * @param {object} data - The English report analysis data.
  * @param {string} language - The target language ('Hindi' or 'Gujarati').
- * @returns {object} - The translated data structure.
+ * @returns {Promise<object>} - The translated data structure.
  */
-function generateMockTranslation(data, language) {
-  const isHindi = language.toLowerCase() === 'hindi';
-  const isGujarati = language.toLowerCase() === 'gujarati';
+async function generateMockTranslation(data, language) {
+  const isHindi = (language || '').toLowerCase().startsWith('hi');
+  const isGujarati = (language || '').toLowerCase().startsWith('gu');
 
   if (!isHindi && !isGujarati) return data;
 
-  const translationDict = {
-    hindi: {
+  const SENTENCES = {
+    hi: {
+      // Critical Alerts
+      'no immediate emergency findings detected based only on this report.': 'इस रिपोर्ट के आधार पर कोई तत्काल आपातकालीन या गंभीर स्थिति नहीं पाई गई।',
+      'no immediate emergency findings detected': 'कोई तत्काल आपातकालीन निष्कर्ष नहीं मिला',
+      'no critical alerts detected.': 'कोई महत्वपूर्ण अलर्ट नहीं पाया गया।',
+      'no critical alerts detected': 'कोई महत्वपूर्ण अलर्ट नहीं पाया गया',
+      'the rapid decline in hemoglobin and hematocrit over 4 days in 2006 suggests acute blood loss or dilution that requires doctor review.': 'हीमोग्लोबिन और हेमटोक्रिट में तेजी से गिरावट तीव्र रक्त की कमी का संकेत देती है जिसके लिए तुरंत डॉक्टर की समीक्षा आवश्यक है।',
+      'elevated d-dimer requires clinical assessment to rule out deep vein thrombosis or pulmonary embolism.': 'डी-डाइमर का बढ़ा हुआ स्तर डीप वेन थ्रोम्बोसिस या पल्मोनरी एम्बोलिज्म को खारिज करने के लिए क्लिनिकल जांच की आवश्यकता दर्शाता है।',
+
+      // Summaries
+      'your dental report shows moderate plaque buildup and minor irritation. overall health is fair.': 'आपकी डेंटल रिपोर्ट में दांतों पर मध्यम मैल (प्लाक) और हल्की जलन दिखाई देती है। आपका समग्र दंत स्वास्थ्य ठीक-ठाक है।',
+      'most of your report is stable. however, your hemoglobin is low and cholesterol is high. following a balanced diet and consulting a doctor can help.': 'आपकी अधिकांश रिपोर्ट स्थिर है। हालांकि, आपका हीमोग्लोबिन कम है और कोलेस्ट्रॉल अधिक है। संतुलित आहार लेना और डॉक्टर से परामर्श करना लाभकारी रहेगा।',
+      'your report shows several normal results, including healthy blood pressure, normal electrolyte balance, and a healthy weight. however, there are a few important findings that require attention from your doctor. most notably, your d-dimer level is elevated, your heart rate (pulse) is lower than usual, and your red blood counts (oxygen-carrying blood protein (hemoglobin) and hematocrit) dropped significantly over a short four-day period in 2006. these findings warrant a careful review by your physician to identify the underlying cause.': 'आपकी रिपोर्ट में सामान्य रक्तचाप, इलेक्ट्रोलाइट संतुलन और स्वस्थ वजन सहित कई सामान्य परिणाम दिखाई देते हैं। हालांकि, कुछ महत्वपूर्ण निष्कर्ष हैं जिन पर डॉक्टर के ध्यान की आवश्यकता है। मुख्य रूप से, आपका डी-डाइमर स्तर बढ़ा हुआ है, हृदय गति सामान्य से धीमी है, और लाल रक्त कोशिकाएं (हीमोग्लोबिन और हेमटोक्रिट) कम हुई हैं। इन निष्कर्षों की पूरी जांच के लिए चिकित्सक से परामर्श की आवश्यकता है।',
+
+      // Explanations
+      'there is moderate plaque and tartar buildup on your teeth. this is caused by food particles and bacteria that have not been brushed away.': 'आपके दांतों पर मध्यम मात्रा में मैल और प्लाक जमा हो गया है। यह भोजन के कणों और बैक्टीरिया के कारण होता है जिन्हें ब्रश से ठीक से साफ नहीं किया गया है।',
+      'your blood has less hemoglobin than normal. hemoglobin is the protein in red blood cells that carries oxygen to your body. low levels can make you feel tired because less oxygen is carried to your organs.': 'आपके रक्त में हीमोग्लोबिन सामान्य से कम है। हीमोग्लोबिन लाल रक्त कोशिकाओं में मौजूद प्रोटीन है जो पूरे शरीर में ऑक्सीजन पहुंचाता है। कम स्तर के कारण थकान और कमजोरी महसूस हो सकती है।',
+      'your cholesterol level is higher than normal. cholesterol is a fat-like substance in your blood, and high levels can narrow blood vessels, increasing cardiac risks.': 'आपका कोलेस्ट्रॉल स्तर सामान्य से अधिक है। कोलेस्ट्रॉल रक्त में वसा जैसा पदार्थ होता है, और इसका उच्च स्तर रक्त वाहिकाओं को संकरा कर सकता है, जिससे हृदय संबंधी जोखिम बढ़ जाते हैं।',
+      'd-dimer is a small protein piece made when a blood clot dissolves in the body. when levels are higher than usual, it can suggest the body is breaking down clots or experiencing inflammation.': 'डी-डाइमर एक छोटा प्रोटीन टुकड़ा होता है जो शरीर में रक्त का थक्का घुलने पर बनता है। जब इसका स्तर सामान्य से अधिक होता है, तो यह दर्शाता है कि शरीर में थक्के घुल रहे हैं या सूजन हो सकती है।',
+
+      // Recommendations & Lifestyle
+      'brush twice daily': 'दिन में दो बार ब्रश करें',
+      'floss daily': 'रोजाना फ्लॉस करें',
+      'use an antiseptic mouthwash': 'एंटीसेप्टिक माउथवॉश का उपयोग करें',
+      'a professional dental cleaning is required to remove tartar.': 'टार्टार और मैल हटाने के लिए दंत चिकित्सक द्वारा सफाई की आवश्यकता है।',
+      'stay physically active': 'शारीरिक रूप से सक्रिय रहें',
+      'drink plenty of water': 'भरपूर पानी पिएं',
+      'get regular sleep': 'नियमित और पर्याप्त नींद लें',
+      'maintain good hydration throughout the day': 'दिन भर शरीर में पानी की कमी न होने दें',
+      'avoid excessive salt or sugar': 'अत्यधिक नमक या चीनी के सेवन से बचें',
+      'avoid sitting still for prolonged periods': 'लंबे समय तक लगातार बैठने से बचें',
+      'take short walking breaks': 'काम के बीच छोटे टहलने के ब्रेक लें',
+      'wear compression socks if advised by your doctor': 'डॉक्टर की सलाह पर कम्प्रेशन मोज़े पहनें',
+      'engage in regular light exercise like walking': 'नियमित हल्का व्यायाम जैसे टहलना जारी रखें',
+      'limit sodium intake': 'सोडियम (नमक) का सेवन सीमित रखें',
+      'practice relaxation exercises': 'तनाव कम करने के लिए विश्राम व्यायाम करें',
+      'change positions slowly when standing up': 'खड़े होते समय धीरे-धीरे उठें',
+      'avoid intense heat or dehydration': 'अत्यधिक गर्मी और डिहाइड्रेशन से बचें',
+      'track your pulse daily if requested by your doctor': 'डॉक्टर के निर्देशानुसार रोजाना नाड़ी (पल्स) जांचें',
+      'maintain a balanced diet rich in iron and vitamin c': 'आयरन और विटामिन सी से भरपूर संतुलित आहार लें',
+      'drink adequate water daily': 'रोजाना पर्याप्त मात्रा में पानी पिएं',
+      'avoid intense physical exertion until cleared by your doctor': 'डॉक्टर की अनुमति मिलने तक भारी शारीरिक श्रम से बचें',
+      'allow extra time for rest and recovery': 'आराम और स्वास्थ्य लाभ के लिए अतिरिक्त समय दें',
+      'ensure adequate daily rest': 'दैनिक पर्याप्त आराम सुनिश्चित करें',
+      'move carefully when rising from a chair or bed': 'कुर्सी या बिस्तर से उठते समय सावधानी बरतें',
+      'maintain regular physical activity like walking or swimming': 'टहलने या तैरने जैसी नियमित शारीरिक गतिविधि बनाए रखें',
+      'eat well-portioned, balanced meals': 'संतुलित और उचित मात्रा में भोजन करें',
+      'eat iron-rich foods': 'आयरन से भरपूर खाद्य पदार्थ खाएं',
+      'regular aerobic exercise': 'नियमित एरोबिक व्यायाम करें',
+      'avoid fried foods': 'तले-भुने खाद्य पदार्थों से बचें',
+      'stop smoking': 'धूम्रपान बंद करें',
+      'consult your physician': 'अपने चिकित्सक से परामर्श करें',
+      'consult primary care physician.': 'प्राथमिक देखभाल चिकित्सक से परामर्श करें।',
+      'follow up in 2 weeks': '२ सप्ताह में पुनः परामर्श लें',
+      'continue balanced diet, moderate exercise, and annual health check ups.': 'संतुलित आहार, मध्यम व्यायाम और वार्षिक स्वास्थ्य जांच जारी रखें।',
+      'poor brushing habits': 'ब्रश करने की अनुचित आदतें',
+      'lack of flossing': 'फ्लॉसिंग न करना',
+      'missing regular dental cleanings': 'नियमित दंत सफाई न करवाना',
+      'bad breath': 'सांसों की दुर्गंध',
+      'yellow or brown buildup on teeth': 'दांतों पर पीला या भूरा मैल जमना',
+      'iron deficiency': 'आयरन की कमी',
+      'vitamin deficiency': 'विटामिन की कमी',
+      'poor diet': 'असंतुलित खान-पान',
+      'fatigue': 'थकान और सुस्ती',
+      'weakness': 'कमजोरी',
+      'pale skin': 'त्वचा का पीलापन',
+      'apples': 'सेब',
+      'carrots': 'गाजर',
+      'leafy greens': 'हरी पत्तेदार सब्जियां',
+      'spinach': 'पालक',
+      'dates': 'खजूर',
+      'beans': 'फलियां',
+      'red meat': 'आयरन युक्त आहार'
+    },
+    gu: {
+      // Critical Alerts
+      'no immediate emergency findings detected based only on this report.': 'આ રિપોર્ટના આધારે કોઈ તાત્કાલિક ઇમરજન્સી કે ગંભીર સ્થિતિ જોવા મળી નથી.',
+      'no immediate emergency findings detected': 'કોઈ તાત્કાલિક કટોકટી જોવા મળી નથી',
+      'no critical alerts detected.': 'કોઈ મહત્વપૂર્ણ ચેતવણીઓ મળી નથી.',
+      'no critical alerts detected': 'કોઈ મહત્વપૂર્ણ ચેતવણીઓ મળી નથી',
+      'the rapid decline in hemoglobin and hematocrit over 4 days in 2006 suggests acute blood loss or dilution that requires doctor review.': 'હિમોગ્લોબિન અને હિમેટોક્રિટમાં ઝડપી ઘટાડો લોહીની તીવ્ર ખોટ દર્શાવે છે જેના માટે તાત્કાલિક ડૉક્ટરની સલાહ જરૂરી છે.',
+      'elevated d-dimer requires clinical assessment to rule out deep vein thrombosis or pulmonary embolism.': 'ડી-ડાઇમરનું ઊંચું પ્રમાણ ડીપ વેઇન થ્રોમ્બોસિસ અથવા પલ્મોનરી એમ્બોલિઝમને નકારવા માટે તબીબી તપાસ જરૂરી બનાવે છે.',
+
+      // Summaries
+      'your dental report shows moderate plaque buildup and minor irritation. overall health is fair.': 'તમારા ડેન્ટલ રિપોર્ટમાં દાંત પર મધ્યમ પ્લાક અને હળવો સોજો જોવા મળે છે. તમારું એકંદર આરોગ્ય સાધારણ છે.',
+      'most of your report is stable. however, your hemoglobin is low and cholesterol is high. following a balanced diet and consulting a doctor can help.': 'તમારો મોટાભાગનો રિપોર્ટ સામાન્ય છે. જોકે તમારું હિમોગ્લોબિન ઓછું છે અને કોલેસ્ટ્રોલ વધારે છે. સંતુલિત આહાર અને ડૉક્ટરની સલાહ લેવી હિતાવહ છે.',
+      'your report shows several normal results, including healthy blood pressure, normal electrolyte balance, and a healthy weight. however, there are a few important findings that require attention from your doctor. most notably, your d-dimer level is elevated, your heart rate (pulse) is lower than usual, and your red blood counts (oxygen-carrying blood protein (hemoglobin) and hematocrit) dropped significantly over a short four-day period in 2006. these findings warrant a careful review by your physician to identify the underlying cause.': 'તમારા રિપોર્ટમાં બ્લડ પ્રેશર અને ઇલેક્ટ્રોલાઇટ સહિત ઘણા પરિણામો સામાન્ય છે. પરંતુ કેટલીક બાબતો પર ડૉક્ટરે ધ્યાન આપવાની જરૂર છે. ખાસ કરીને ડી-ડાઇમર વધારે છે, હૃદયના ધબકારા ઓછા છે અને હિમોગ્લોબિનમાં ઘટાડો થયો છે. આ કારણોસર તમારા તબીબ સાથે વિગતવાર ચર્ચા કરવી જરૂરી છે.',
+
+      // Explanations
+      'there is moderate plaque and tartar buildup on your teeth. this is caused by food particles and bacteria that have not been brushed away.': 'તમારા દાંત પર મધ્યમ પ્રમાણમાં પ્લાક અને ટાર્ટાર જામી ગયા છે. આ ખોરાકના કણો અને બેક્ટેરિયાને કારણે થાય છે જે બ્રશથી સાફ કરવામાં આવ્યા નથી.',
+      'your blood has less hemoglobin than normal. hemoglobin is the protein in red blood cells that carries oxygen to your body. low levels can make you feel tired because less oxygen is carried to your organs.': 'તમારા લોહીમાં હિમોગ્લોબિન સામાન્ય કરતાં ઓછું છે. હિમોગ્લોબિન એ લાલ રક્તકણોમાં રહેલું પ્રોટીન છે જે તમારા શરીરમાં ઓક્સિજન વહન કરે છે. નીચું સ્તર તમને થાકનો અનુભવ કરાવી શકે છે.',
+      'your cholesterol level is higher than normal. cholesterol is a fat-like substance in your blood, and high levels can narrow blood vessels, increasing cardiac risks.': 'તમારું કોલેસ્ટ્રોલનું સ્તર સામાન્ય કરતાં વધુ છે. કોલેસ્ટ્રોલ એ લોહીમાં ચરબી જેવો પદાર્થ છે, અને ઉચ્ચ સ્તર રક્તવાહિનીઓને સાંકડી કરી શકે છે.',
+      'd-dimer is a small protein piece made when a blood clot dissolves in the body. when levels are higher than usual, it can suggest the body is breaking down clots or experiencing inflammation.': 'ડી-ડાઇમર એ પ્રોટીનનો એક નાનો ટુકડો છે જે શરીરમાં લોહી ગંઠાઈ ગયેલું ઓગળે ત્યારે બને છે. જ્યારે આ સ્તર સામાન્ય કરતાં વધારે હોય, ત્યારે તે દર્શાવે છે કે શરીર લોહીના ગંઠા ઓગાળી રહ્યું છે.',
+
+      // Recommendations & Lifestyle
+      'brush twice daily': 'દિવસમાં બે વાર બ્રશ કરો',
+      'floss daily': 'રોજ ફ્લોસ કરો',
+      'use an antiseptic mouthwash': 'એન્ટિસેપ્ટિક માઉથવોશનો ઉપયોગ કરો',
+      'a professional dental cleaning is required to remove tartar.': 'દાંત પરથી ટાર્ટાર અને મેલ દૂર કરવા માટે ડેન્ટિસ્ટ પાસે સફાઈ કરાવવી જરૂરી છે.',
+      'stay physically active': 'શારીરિક રીતે સક્રિય રહો',
+      'drink plenty of water': 'પુષ્કળ પાણી પીવો',
+      'get regular sleep': 'નિયમિત અને પૂરતી ઊંઘ લો',
+      'maintain good hydration throughout the day': 'દિવસ દરમિયાન પૂરતું પાણી પીવો',
+      'avoid excessive salt or sugar': 'વધુ પડતું મીઠું કે ખાંડ ટાળો',
+      'avoid sitting still for prolonged periods': 'લાંબા સમય સુધી એક જગ્યાએ બેસી રહેવાનું ટાળો',
+      'take short walking breaks': 'કામની વચ્ચે થોડું ચાલવાનું રાખો',
+      'wear compression socks if advised by your doctor': 'ડૉક્ટરની સલાહ મુજબ કમ્પ્રેશન મોજા પહેરો',
+      'engage in regular light exercise like walking': 'રોજ હળવી કસરત કે ચાલવાનું રાખો',
+      'limit sodium intake': 'મીઠાનું પ્રમાણ મર્યાદિત રાખો',
+      'practice relaxation exercises': 'રિલેક્સેશન કસરતો કરો',
+      'change positions slowly when standing up': 'ઊભા થતી વખતે ધીમેથી ઊઠો',
+      'avoid intense heat or dehydration': 'વધુ પડતી ગરમી અને ડિહાઇડ્રેશનથી બચો',
+      'track your pulse daily if requested by your doctor': 'ડૉક્ટરના કહ્યા મુજબ દરરોજ પલ્સ તપાસો',
+      'maintain a balanced diet rich in iron and vitamin c': 'આયર્ન અને વિટામિન સી યુક્ત સંતુલિત આહાર લો',
+      'drink adequate water daily': 'દરરોજ પૂરતું પાણી પીવો',
+      'avoid intense physical exertion until cleared by your doctor': 'ડૉક્ટર તપાસ ન કરે ત્યાં સુધી ભારે શ્રમ ટાળો',
+      'allow extra time for rest and recovery': 'આરામ અને સ્વાસ્થ્ય સુધારણા માટે પૂરતો સમય આપો',
+      'ensure adequate daily rest': 'દરરોજ પૂરતો આરામ સુનિશ્ચિત કરો',
+      'move carefully when rising from a chair or bed': 'ખુરશી કે પલંગ પરથી ઊભા થતી વખતે સાવચેત રહો',
+      'maintain regular physical activity like walking or swimming': 'ચાલવા કે તરવા જેવી નિયમિત શારીરિક પ્રવૃત્તિ જાળવો',
+      'eat well-portioned, balanced meals': 'પ્રમાણસર અને પૌષ્ટિક આહાર લો',
+      'eat iron-rich foods': 'આયર્ન યુક્ત ખોરાક ખાઓ',
+      'regular aerobic exercise': 'નિયમિત કસરત કરો',
+      'avoid fried foods': 'તળેલી વસ્તુઓ ટાળો',
+      'stop smoking': 'ધૂમ્રપાન બંધ કરો',
+      'consult your physician': 'તમારા તબીબની સલાહ લો',
+      'consult primary care physician.': 'તમારા પ્રાથમિક તબીબની સલાહ લો.',
+      'follow up in 2 weeks': '૨ અઠવાડિયામાં ફરી તપાસ કરાવો',
+      'continue balanced diet, moderate exercise, and annual health check ups.': 'સંતુલિત આહાર, મધ્યમ કસરત અને વાર્ષિક સ્વાસ્થ્ય તપાસ ચાલુ રાખો.',
+      'poor brushing habits': 'બ્રશ કરવાની ખોટી પદ્ધતિ',
+      'lack of flossing': 'ફ્લોસ ન કરવું',
+      'missing regular dental cleanings': 'નિયમિત ડેન્ટલ ચેકઅપ ન કરાવવું',
+      'bad breath': 'મોંની દુર્ગંધ',
+      'yellow or brown buildup on teeth': 'દાંત પર પીળો કે કથ્થઈ રંગ જામવો',
+      'iron deficiency': 'આયર્નની ખામી',
+      'vitamin deficiency': 'વિટામિનની ખામી',
+      'poor diet': 'અપૂરતો ખોરાક',
+      'fatigue': 'થાક',
+      'weakness': 'નબળાઈ',
+      'pale skin': 'ફિક્કી ત્વચા',
+      'apples': 'સફરજન',
+      'carrots': 'ગાજર',
+      'leafy greens': 'લીલા શાકભાજી',
+      'spinach': 'પાલક',
+      'dates': 'ખજૂર',
+      'beans': 'કઠોળ',
+      'red meat': 'પૌષ્ટિક ખોરાક'
+    }
+  };
+
+  const TERMS = {
+    hi: {
+      'dental report': 'डेंटल रिपोर्ट',
       'cbc report': 'सीबीसी रिपोर्ट',
       'lipid profile': 'लिपिड प्रोफाइल',
       'thyroid report': 'थायराइड रिपोर्ट',
       'kidney function test': 'किडनी फंक्शन टेस्ट',
       'liver function test': 'लिवर फंक्शन टेस्ट',
       'diabetes report': 'मधुमेह रिपोर्ट',
-      'urine report': 'मूत्र रिपोर्ट',
-      'ecg report': 'ईसीजी रिपोर्ट',
       'blood test report': 'रक्त परीक्षण रिपोर्ट',
       'other medical documents': 'अन्य चिकित्सा दस्तावेज',
-      'general consultation report': 'सामान्य परामर्श रिपोर्ट',
-      'cardiology consultation report': 'हृदय रोग परामर्श रिपोर्ट',
       'male': 'पुरुष',
       'female': 'महिला',
-      'le': 'महिला (le)',
-      'z': 'अज्ञात',
-      'hypertension': 'उच्च रक्तचाप',
-      'dizziness': 'चक्कर आना',
-      'fatigue': 'थकान',
-      'non-smoker': 'धूम्रपान न करने वाला',
       'normal': 'सामान्य',
       'high': 'उच्च',
       'low': 'निम्न',
       'critical': 'गंभीर',
-      'not available': 'उपलब्ध नहीं',
-      'detected': 'पता चला',
-      'not detected': 'पता नहीं चला',
-      'overs heat': 'अत्यधिक गर्मी',
-      'diagnosis': 'निदान',
-      'father has diabetes': 'पिता को मधुमेह है',
-      'consult physician.': 'चिकित्सक से परामर्श करें।',
-      'consult primary care physician.': 'प्राथमिक चिकित्सा चिकित्सक से परामर्श करें।',
-      'follow up': 'अनुवर्ती कार्रवाई',
-      'follow up in 2 weeks': '२ सप्ताह में अनुवर्ती कार्रवाई',
-      'general medicine': 'सामान्य चिकित्सा',
-      'hemoglobin': 'हीमोग्लोबिन',
-      'hypertension for 5 years': '5 वर्षों से उच्च रक्तचाप',
-      'anemia detected due to low hemoglobin': 'कम हीमोग्लोबिन के कारण एनीमिया का पता चला',
-      'saran sotmson': 'सरन सोटमसन',
-      'michael brown': 'माइकल ब्राउन',
-      'dr. smith': 'डॉ. स्मिथ',
-      'patenti0': 'रोगी आईडी',
-      'diagnosis: overs heat;': 'निदान: अत्यधिक गर्मी',
-      'treatment plan: isioprl': 'उपचार योजना: लिसिनोप्रिल',
-      'treatment plan: isioprl is abnormal at 10  (reference: n/a).': 'उपचार योजना: लिसिनोप्रिल 10 पर असामान्य है (संदर्भ: लागू नहीं)',
-      'loc pressure 120/80 mii heart at 75 pm, norma lb resus': 'रक्तचाप 120/80, हृदय गति 75 प्रति मिनट, सामान्य परीक्षण',
-      'continue balanced de, moderato oerise, and annua ath check ups.': 'संतुलित आहार, मध्यम व्यायाम और वार्षिक स्वास्थ्य जांच जारी रखें।',
-      'recommended none year o if symptoms develop.': 'लक्षण दिखने पर एक वर्ष में जांच की सिफारिश की जाती है।',
-      'next isn hres month, with bi-weekly blood pressure checks at home,': 'घर पर द्वि-साप्ताहिक रक्तचाप की जांच के साथ, अगला परामर्श तीन महीने में है,',
-      'blood pressure 10/55 mm, heart ate 85 bpm, cholstarsl 240 mole.': 'रक्तचाप 10/55 mm, हृदय गति 85 धड़कन प्रति मिनट, कोलेस्ट्रॉल 240 mole.',
-      'hypertension and hyparlpidemia (gh cholesterol.': 'उच्च रक्तचाप और हाइपरलिपिडिमिया (उच्च कोलेस्ट्रॉल)',
-      'isioprl 10 ma, once dal; simustot 40 ma, once diy low-sodium di.': 'लिसिनोप्रिल 10 मिलीग्राम, दिन में एक बार; सिमवास्टेटिन 40 मिलीग्राम, दिन में एक बार; कम सोडियम आहार।',
-      // Added terms for new card schema
-      'plaque and tartar buildup': 'दांतों पर मैल और प्लाक का जमना',
       'moderate': 'मध्यम',
       'mild': 'हल्का',
       'fair': 'ठीक-ठाक',
       'good': 'अच्छा',
       'needs attention': 'ध्यान देने की आवश्यकता है',
       'emergency': 'आपातकाल',
-      'there is moderate plaque and tartar buildup on your teeth. this is caused by food particles and bacteria that have not been brushed away.': 'आपके दांतों पर मध्यम मात्रा में मैल और प्लाक जमा हो गया है। यह भोजन के कणों और बैक्टीरिया के कारण होता है जिन्हें ब्रश से साफ नहीं किया गया है।',
-      'your overall dental health is fair. your teeth and gums are in average condition, but there are a few problems that need treatment.': 'आपका समग्र दंत स्वास्थ्य ठीक-ठाक है। आपके दांत और मसूड़े औसत स्थिति में हैं, लेकिन कुछ समस्याएं हैं जिनके इलाज की आवश्यकता है।',
-      'your blood has less hemoglobin than normal. hemoglobin is the protein in red blood cells that carries oxygen to your body. low levels can make you feel tired because less oxygen is carried to your organs.': 'आपके रक्त में हीमोग्लोबिन सामान्य से कम है। हीमोग्लोबिन लाल रक्त कोशिकाओं में प्रोटीन होता है जो आपके शरीर में ऑक्सीजन पहुंचाता है। कम स्तर से आप थका हुआ महसूस कर सकते हैं क्योंकि आपके अंगों तक कम ऑक्सीजन पहुंच पाती है।',
-      'your cholesterol level is higher than normal. cholesterol is a fat-like substance in your blood, and high levels can narrow blood vessels, increasing cardiac risks.': 'आपका कोलेस्ट्रॉल स्तर सामान्य से अधिक है। कोलेस्ट्रॉल आपके रक्त में वसा जैसा पदार्थ है, और उच्च स्तर रक्त वाहिकाओं को संकीर्ण कर सकता है, जिससे हृदय संबंधी जोखिम बढ़ जाते हैं।'
+      'none': 'लागू नहीं',
+      'not available': 'उपलब्ध नहीं',
+      'n/a': 'लागू नहीं',
+      'plaque and tartar buildup': 'दांतों पर मैल और प्लाक का जमना',
+      'hemoglobin': 'हीमोग्लोबिन',
+      'cholesterol': 'कोलेस्ट्रॉल',
+      'd-dimer': 'डी-डाइमर',
+      'blood pressure': 'रक्तचाप',
+      'heart rate': 'हृदय गति',
+      'electrolyte panel': 'इलेक्ट्रोलाइट पैनल',
+      'city health general hospital': 'सिटी हेल्थ जनरल हॉस्पिटल',
+      'mediscan diagnostic labs': 'मेडिस्कैन डायग्नोस्टिक लैब्स'
     },
-    gujarati: {
-      'cbc report': 'સીબીસી રીપોર્ટ',
+    gu: {
+      'dental report': 'ડેન્ટલ રિપોર્ટ',
+      'cbc report': 'સીબીસી રિપોર્ટ',
       'lipid profile': 'લિપિડ પ્રોફાઇલ',
-      'thyroid report': 'થાઇરોઇડ રીપોર્ટ',
+      'thyroid report': 'થાઇરોઇડ રિપોર્ટ',
       'kidney function test': 'કિડની ફંક્શન ટેસ્ટ',
       'liver function test': 'લીવર ફંક્શન ટેસ્ટ',
-      'diabetes report': 'ડાયાબિટીસ રીપોર્ટ',
-      'urine report': 'પેશાબનો રીપોર્ટ',
-      'ecg report': 'ઇસીજી રીપોર્ટ',
-      'blood test report': 'રક્ત પરીક્ષણ રીપોર્ટ',
+      'diabetes report': 'ડાયાબિટીસ રિપોર્ટ',
+      'blood test report': 'રક્ત પરીક્ષણ રિપોર્ટ',
       'other medical documents': 'અન્ય તબીબી દસ્તાવેજો',
-      'general consultation report': 'સામાન્ય પરામર્શ અહેવાલ',
-      'cardiology consultation report': 'કાર્ડિયોલોજી કન્સલ્ટેશન રિપોર્ટ',
       'male': 'પુરુષ',
       'female': 'સ્ત્રી',
-      'le': 'સ્ત્રી (le)',
-      'z': 'અજ્ઞાત',
-      'hypertension': 'હાઈ બ્લડ પ્રેશર',
-      'dizziness': 'ચક્કર આવવા',
-      'fatigue': 'થાક',
-      'non-smoker': 'ધૂમ્રપાન ન કરનાર',
       'normal': 'સામાન્ય',
       'high': 'ઉચ્ચ',
       'low': 'નીચું',
       'critical': 'ગંભીર',
-      'not available': 'અવેલેબલ નથી',
-      'detected': 'જોવા મળ્યું',
-      'not detected': 'જોવા મળ્યું નથી',
-      'overs heat': 'શરીરનું તાપમાન વધવું',
-      'diagnosis': 'નિદાન',
-      'father has diabetes': 'પિતાને ડાયાબિટીસ છે',
-      'consult physician.': 'ડોક્ટરની સલાહ લો.',
-      'consult primary care physician.': 'તબીબની સલાહ લો.',
-      'follow up': 'ફરી બતાવો',
-      'follow up in 2 weeks': '૨ અઠવાડિયામાં ફરી બતાવો',
-      'general medicine': 'સામાન્ય દવાઓ',
-      'hemoglobin': 'હિમોગ્લોબિન',
-      'hypertension for 5 years': '૫ વર્ષથી હાઈ બ્લડ પ્રેશર',
-      'anemia detected due to low hemoglobin': 'ઓછા હિમોગ્લોબિનને કારણે એનિમિયા જોવા મળ્યો',
-      'saran sotmson': 'સરન સોટમસન',
-      'michael brown': 'માઇકલ બ્રાઉન',
-      'dr. smith': 'ડો. સ્મિથ',
-      'patenti0': 'દર્દી આઈડી',
-      'diagnosis: overs heat;': 'નિદાન: ગરમી લાગવી',
-      'treatment plan: isioprl': 'સારવાર યોજના: લિસિનોપ્રિલ',
-      'treatment plan: isioprl is abnormal at 10  (reference: n/a).': 'સારવાર યોજના: લિસિનોપ્રિલ ૧૦ પર અસામાન્ય છે (સંદર્ભ: લાગુ નથી)',
-      'loc pressure 120/80 mii heart at 75 pm, norma lb resus': 'બ્લડ પ્રેશર ૧૨૦/૮૦, હૃદય દર ૭૫ પ્રતિ મિનિટ, સામાન્ય રિપોર્ટ',
-      'continue balanced de, moderato oerise, and annua ath check ups.': 'સંતુલિત આહાર, મધ્યમ વ્યાયામ અને વાર્ષિક સ્વાસ્થ્ય તપાસ ચાલુ રાખો.',
-      'recommended none year o if symptoms develop.': 'લક્ષણો દેખાય તો એક વર્ષમાં તપાસ કરાવવાની ભલામણ કરવામાં આવે છે.',
-      'next isn hres month, with bi-weekly blood pressure checks at home,': 'ઘરે દર બે અઠવાડિયે બ્લડ પ્રેશરની તપાસ સાથે, આગામી મુલાકાત ત્રણ મહિનામાં છે,',
-      'blood pressure 10/55 mm, heart ate 85 bpm, cholstarsl 240 mole.': 'બ્લડ પ્રેશર ૧૦/૫૫ mm, હૃદય દર ૮૫ ધબકારા પ્રતિ મિનિટ, કોલેસ્ટ્રોલ ૨૪૦ mole.',
-      'hypertension and hyparlpidemia (gh cholesterol.': 'હાઈ બ્લડ પ્રેશર અને હાયપરલિપિડેમિયા (ઉચ્ચ કોલેસ્ટ્રોલ)',
-      'isioprl 10 ma, once dal; simustot 40 ma, once diy low-sodium di.': 'લિસિનોપ્રિલ ૧૦ મિલીગ્રામ, દિવસમાં એક વાર; સિમવાસ્ટેટિન ૪૦ મિલીગ્રામ, દિવસમાં એક વાર; ઓછો સોડિયમ ખોરાક.',
-      // Added terms for new card schema
-      'plaque and tartar buildup': 'દાંત પર પ્લાક અને ટાર્ટારનો ભરાવો',
       'moderate': 'મધ્યમ',
       'mild': 'હળવું',
       'fair': 'સાધારણ',
       'good': 'સારું',
       'needs attention': 'ધ્યાન આપવાની જરૂર છે',
       'emergency': 'ઇમરજન્સી',
-      'there is moderate plaque and tartar buildup on your teeth. this is caused by food particles and bacteria that have not been brushed away.': 'તમારા દાંત પર મધ્યમ પ્રમાણમાં પ્લાક અને ટાર્ટાર જામી ગયા છે. આ ખોરાકના કણો અને બેક્ટેરિયાને કારણે થાય છે જે બ્રશથી સાફ કરવામાં આવ્યા નથી.',
-      'your overall dental health is fair. your teeth and gums are in average condition, but there are a few problems that need treatment.': 'તમારું સમગ્ર દંત આરોગ્ય સાધારણ છે. તમારા દાંત અને પેઢા સામાન્ય સ્થિતિમાં છે, પરંતુ કેટલીક સમસ્યાઓ છે જેની સારવારની જરૂર છે.',
-      'your blood has less hemoglobin than normal. hemoglobin is the protein in red blood cells that carries oxygen to your body. low levels can make you feel tired because less oxygen is carried to your organs.': 'તમારા લોહીમાં હિમોગ્લોબિન સામાન્ય કરતાં ઓછું છે. હિમોગ્લોબિન એ લાલ રક્તકણોમાં રહેલું પ્રોટીન છે જે તમારા શરીરમાં ઓક્સિજન વહન કરે છે. નીચું સ્તર તમને થાકનો અનુભવ કરાવી શકે છે કારણ કે તમારા અંગો સુધી ઓછો ઓક્સિજન પહોંચે છે.',
-      'your cholesterol level is higher than normal. cholesterol is a fat-like substance in your blood, and high levels can narrow blood vessels, increasing cardiac risks.': 'તમારું કોલેસ્ટ્રોલનું સ્તર સામાન્ય કરતાં વધુ છે. કોલેસ્ટ્રોલ એ તમારા લોહીમાં ચરબી જેવો પદાર્થ છે, અને ઉચ્ચ સ્તર રક્તવાહિનીઓને સાંકડી કરી શકે છે, જેનાથી હૃદયના જોખમો વધે છે.'
+      'none': 'લાગુ નથી',
+      'not available': 'ઉપલબ્ધ નથી',
+      'n/a': 'લાગુ નથી',
+      'plaque and tartar buildup': 'દાંત પર પ્લાક અને ટાર્ટારનો ભરાવો',
+      'hemoglobin': 'હિમોગ્લોબિન',
+      'cholesterol': 'કોલેસ્ટ્રોલ',
+      'd-dimer': 'ડી-ડાઇમર',
+      'blood pressure': 'બ્લડ પ્રેશર',
+      'heart rate': 'હૃદયના ધબકારા',
+      'electrolyte panel': 'ઇલેક્ટ્રોલાઇટ પેનલ',
+      'city health general hospital': 'સિટી હેલ્થ જનરલ હોસ્પિટલ',
+      'mediscan diagnostic labs': 'મેડીસ્કેન ડાયગ્નોસ્ટિક લેબ્સ'
     }
   };
 
-  const activeDict = isHindi ? translationDict.hindi : translationDict.gujarati;
+  const langKey = isHindi ? 'hi' : 'gu';
+  const sentencesDict = SENTENCES[langKey];
+  const termsDict = TERMS[langKey];
 
-  const translateString = (str) => {
-    if (!str || typeof str !== 'string' || str === 'Not Available') return str;
-    
-    // Check direct match
-    const cleanStr = str.trim().replace(/^[:\-\s+*•«]+|[:\-\s+*•«]+$/g, '').trim();
-    const lower = cleanStr.toLowerCase();
-    
-    if (activeDict[lower]) {
-      return activeDict[lower];
-    }
-    
-    // Check substring mappings
-    let translated = str;
-    for (const key of Object.keys(activeDict)) {
-      const reg = new RegExp('\\b' + key.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&') + '\\b', 'gi');
-      if (reg.test(translated)) {
-        translated = translated.replace(reg, activeDict[key]);
+  const translateText = async (str) => {
+    if (!str || typeof str !== 'string') return str;
+    const trimmed = str.trim();
+    if (!trimmed) return str;
+    const lower = trimmed.toLowerCase();
+
+    // 1. Exact Sentence Match
+    if (sentencesDict[lower]) return sentencesDict[lower];
+
+    // 2. Exact Term Match
+    if (termsDict[lower]) return termsDict[lower];
+
+    // 3. Multi-line or concatenated sentences (e.g. recommendations list)
+    if (trimmed.includes('\n')) {
+      const parts = trimmed.split(/\n+/).filter(Boolean);
+      if (parts.length > 1) {
+        const translatedParts = await Promise.all(parts.map(p => translateText(p)));
+        return translatedParts.join('\n');
       }
     }
 
-    return translated;
+    // 4. Case-insensitive lookup with punctuation stripped
+    const cleanLower = lower.replace(/[.,:;!?]+$/g, '').trim();
+    if (sentencesDict[cleanLower]) return sentencesDict[cleanLower];
+    if (termsDict[cleanLower]) return termsDict[cleanLower];
+
+    // 5. Translate any remaining English text dynamically via GTX
+    return await translateViaGoogleGTX(trimmed, langKey);
   };
 
-  const translateArray = (arr) => {
+  const translateArrayOfStrings = async (arr) => {
     if (!Array.isArray(arr)) return arr;
-    return arr.map(item => translateString(item));
+    return await Promise.all(arr.map(item => translateText(item)));
   };
 
-  const translateLabResults = (results) => {
-    if (!Array.isArray(results)) return results;
-    return results.map(r => ({
-      ...r,
-      test: translateString(r.test),
-      status: translateString(r.status)
-    }));
+  const translateRecommendations = async (recs) => {
+    if (Array.isArray(recs)) return await translateArrayOfStrings(recs);
+    if (typeof recs === 'string') return await translateText(recs);
+    return recs;
   };
 
-  const translateKeyFindings = (findings) => {
-    if (!Array.isArray(findings)) return findings;
-    return findings.map(f => {
-      if (typeof f === 'string') return translateString(f);
-      return {
-        ...f,
-        test: translateString(f.test),
-        status: translateString(f.status)
-      };
-    });
-  };
+  const [
+    reportTypeTr,
+    summaryTr,
+    medicalHistoryTr,
+    symptomsTr,
+    familyHistoryTr,
+    lifestyleTr,
+    lifestyleInfoTr,
+    labResultsTr,
+    keyFindingsTr,
+    criticalAlertsTr,
+    recommendationsTr,
+    doctorNotesTr,
+    patientGenderTr,
+    patientAgeTr,
+    doctorSpecialtyTr
+  ] = await Promise.all([
+    translateText(data.reportType),
+    translateText(data.summary),
+    translateArrayOfStrings(data.medicalHistory),
+    translateArrayOfStrings(data.symptoms),
+    translateArrayOfStrings(data.familyHistory),
+    translateArrayOfStrings(data.lifestyle),
+    translateArrayOfStrings(data.lifestyleInformation),
+    Array.isArray(data.labResults)
+      ? Promise.all(data.labResults.map(async r => ({
+          ...r,
+          test: await translateText(r.test),
+          status: await translateText(r.status),
+          referenceRange: await translateText(r.referenceRange)
+        })))
+      : [],
+    Array.isArray(data.keyFindings)
+      ? Promise.all(data.keyFindings.map(async f => {
+          if (typeof f === 'string') return await translateText(f);
+          return {
+            ...f,
+            test: await translateText(f.test),
+            status: await translateText(f.status)
+          };
+        }))
+      : [],
+    translateArrayOfStrings(data.criticalAlerts),
+    translateRecommendations(data.recommendations),
+    translateArrayOfStrings(data.doctorNotes),
+    translateText(data.patientDetails?.gender),
+    translateText(data.patientDetails?.age),
+    translateText(data.doctorDetails?.specialty)
+  ]);
 
   const translatedLegacy = {
     ...data,
-    reportType: translateString(data.reportType),
-    summary: translateString(data.summary),
-    medicalHistory: translateArray(data.medicalHistory),
-    symptoms: translateArray(data.symptoms),
-    familyHistory: translateArray(data.familyHistory),
-    lifestyle: translateArray(data.lifestyle),
-    lifestyleInformation: translateArray(data.lifestyleInformation),
-    labResults: translateLabResults(data.labResults),
-    keyFindings: translateKeyFindings(data.keyFindings),
-    criticalAlerts: translateArray(data.criticalAlerts),
-    recommendations: translateString(data.recommendations),
-    doctorNotes: translateArray(data.doctorNotes),
+    reportType: reportTypeTr,
+    summary: summaryTr,
+    medicalHistory: medicalHistoryTr,
+    symptoms: symptomsTr,
+    familyHistory: familyHistoryTr,
+    lifestyle: lifestyleTr,
+    lifestyleInformation: lifestyleInfoTr,
+    labResults: labResultsTr,
+    keyFindings: keyFindingsTr,
+    criticalAlerts: criticalAlertsTr,
+    recommendations: recommendationsTr,
+    doctorNotes: doctorNotesTr,
     patientDetails: {
       ...data.patientDetails,
-      gender: translateString(data.patientDetails?.gender),
-      age: translateString(data.patientDetails?.age)
+      gender: patientGenderTr,
+      age: patientAgeTr
     },
     doctorDetails: {
       ...data.doctorDetails,
-      specialty: translateString(data.doctorDetails?.specialty)
+      specialty: doctorSpecialtyTr
     }
   };
 
-  // Translate nested card analysis if present
   if (data.cardAnalysis) {
     const card = data.cardAnalysis;
+    const [
+      cardReportTypeTr,
+      cardHospitalTr,
+      cardLabTr,
+      cardDoctorTr,
+      cardGenderTr,
+      cardHealthStatusTr,
+      cardOverallRiskTr,
+      cardSummaryTr,
+      cardTestsTr,
+      cardPositiveTr,
+      cardAbnormalTr,
+      cardCriticalTr,
+      cardQuestionsTr,
+      cardDisclaimerTr
+    ] = await Promise.all([
+      translateText(card.report_information?.report_type),
+      translateText(card.report_information?.hospital_name),
+      translateText(card.report_information?.laboratory_name),
+      translateText(card.report_information?.doctor_name),
+      translateText(card.patient_information?.gender),
+      translateText(card.overall_summary?.health_status),
+      translateText(card.overall_summary?.overall_risk),
+      translateText(card.overall_summary?.summary),
+      Array.isArray(card.tests)
+        ? Promise.all(card.tests.map(async t => ({
+            ...t,
+            test_name: await translateText(t.test_name),
+            value: await translateText(t.value),
+            unit: t.unit && ['not available', 'none', 'n/a'].includes(t.unit.toLowerCase()) ? '' : t.unit,
+            reference_range: await translateText(t.reference_range),
+            status: await translateText(t.status),
+            severity: await translateText(t.severity),
+            simple_explanation: await translateText(t.simple_explanation),
+            possible_causes: await translateArrayOfStrings(t.possible_causes),
+            common_symptoms: await translateArrayOfStrings(t.common_symptoms),
+            recommended_foods: await translateArrayOfStrings(t.recommended_foods),
+            lifestyle_changes: await translateArrayOfStrings(t.lifestyle_changes),
+            common_treatments: await translateText(t.common_treatments),
+            recovery_time: await translateText(t.recovery_time),
+            when_to_see_doctor: await translateText(t.when_to_see_doctor)
+          })))
+        : [],
+      translateArrayOfStrings(card.positive_findings),
+      translateArrayOfStrings(card.abnormal_findings),
+      translateArrayOfStrings(card.critical_alerts),
+      translateArrayOfStrings(card.questions_for_doctor),
+      translateText(card.disclaimer)
+    ]);
+
     translatedLegacy.cardAnalysis = {
       report_information: {
         ...card.report_information,
-        report_type: translateString(card.report_information.report_type),
-        hospital_name: translateString(card.report_information.hospital_name),
-        laboratory_name: translateString(card.report_information.laboratory_name),
-        doctor_name: translateString(card.report_information.doctor_name)
+        report_type: cardReportTypeTr,
+        hospital_name: cardHospitalTr,
+        laboratory_name: cardLabTr,
+        doctor_name: cardDoctorTr
       },
       patient_information: {
         ...card.patient_information,
-        gender: translateString(card.patient_information.gender)
+        gender: cardGenderTr
       },
       overall_summary: {
         ...card.overall_summary,
-        health_status: translateString(card.overall_summary.health_status),
-        overall_risk: translateString(card.overall_summary.overall_risk),
-        summary: translateString(card.overall_summary.summary)
+        health_status: cardHealthStatusTr,
+        overall_risk: cardOverallRiskTr,
+        summary: cardSummaryTr
       },
-      tests: Array.isArray(card.tests) ? card.tests.map(t => ({
-        ...t,
-        test_name: translateString(t.test_name),
-        status: translateString(t.status),
-        severity: translateString(t.severity),
-        simple_explanation: translateString(t.simple_explanation),
-        possible_causes: translateArray(t.possible_causes),
-        common_symptoms: translateArray(t.common_symptoms),
-        recommended_foods: translateArray(t.recommended_foods),
-        lifestyle_changes: translateArray(t.lifestyle_changes),
-        common_treatments: translateString(t.common_treatments),
-        recovery_time: translateString(t.recovery_time),
-        when_to_see_doctor: translateString(t.when_to_see_doctor)
-      })) : [],
-      positive_findings: translateArray(card.positive_findings),
-      abnormal_findings: translateArray(card.abnormal_findings),
-      critical_alerts: translateArray(card.critical_alerts),
-      questions_for_doctor: translateArray(card.questions_for_doctor),
-      disclaimer: translateString(card.disclaimer)
+      tests: cardTestsTr,
+      positive_findings: cardPositiveTr,
+      abnormal_findings: cardAbnormalTr,
+      critical_alerts: cardCriticalTr,
+      questions_for_doctor: cardQuestionsTr,
+      disclaimer: cardDisclaimerTr
     };
   }
 
@@ -1497,7 +2023,8 @@ function generateMockTranslation(data, language) {
 module.exports = {
   analyzeMedicineLabel,
   analyzeMedicalReport,
-  translateReport
+  translateReport,
+  translateMedicineWithGemini
 };
 
 

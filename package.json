@@ -10,6 +10,7 @@
     "start": "npm run start --workspace=backend",
     "build": "npm run build --workspace=frontend && node -e \"const fs=require('fs'); if(fs.existsSync('frontend/dist')){fs.cpSync('frontend/dist','dist',{recursive:true});}\"",
     "dev": "concurrently --kill-others-on-fail \"npm run dev --workspace=frontend\" \"npm run dev --workspace=backend\"",
+    "dev:5001": "node -e \"const {spawn}=require('child_process'); const opts={stdio:'inherit',shell:true}; spawn('npm',['run','build','--workspace=frontend','--','--watch'],opts); spawn('npm',['run','dev','--workspace=backend'],opts);\"",
     "dev:frontend": "npm run dev --workspace=frontend",
     "dev:backend": "npm run dev --workspace=backend",
     "test": "node backend/test_medicine_scanner.js"

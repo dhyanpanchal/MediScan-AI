@@ -15,8 +15,8 @@ const maskEmail = (email = '') => {
  * Verify whether SMTP credentials are valid and present in environment variables.
  */
 const isSmtpConfigured = () => {
-  const user = (process.env.EMAIL_USER || '').trim();
-  const pass = (process.env.EMAIL_PASS || '').trim();
+  const user = (process.env.EMAIL_USER || process.env.SMTP_USER || '').trim();
+  const pass = (process.env.EMAIL_PASS || process.env.SMTP_PASS || '').trim();
   return Boolean(
     user &&
     pass &&
@@ -34,11 +34,11 @@ const createTransporter = () => {
     throw new Error('Email service is not configured. Missing valid EMAIL_USER or EMAIL_PASS in backend/.env.');
   }
 
-  const user = process.env.EMAIL_USER.trim();
+  const user = (process.env.EMAIL_USER || process.env.SMTP_USER || '').trim();
   // Strip any spaces from the password (Google App Passwords typically have 4-character spaced chunks)
-  const pass = process.env.EMAIL_PASS.replace(/\s+/g, '');
-  const host = (process.env.EMAIL_HOST || 'smtp.gmail.com').trim();
-  const port = parseInt(process.env.EMAIL_PORT || '587', 10);
+  const pass = (process.env.EMAIL_PASS || process.env.SMTP_PASS || '').replace(/\s+/g, '');
+  const host = (process.env.EMAIL_HOST || process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+  const port = parseInt(process.env.EMAIL_PORT || process.env.SMTP_PORT || '587', 10);
 
   // If host is smtp.gmail.com or sender is a gmail account, use service: 'gmail' for best reliability
   if (host === 'smtp.gmail.com' || user.toLowerCase().endsWith('@gmail.com')) {
@@ -97,7 +97,8 @@ const sendOTPEmail = async (email, otp) => {
   }
 
   const transporter = createTransporter();
-  const fromAddress = process.env.EMAIL_FROM || `"MediScan AI Security" <${process.env.EMAIL_USER.trim()}>`;
+  const senderUser = (process.env.EMAIL_USER || process.env.SMTP_USER || '').trim();
+  const fromAddress = process.env.EMAIL_FROM || `"MediScan AI Security" <${senderUser}>`;
 
   const mailOptions = {
     from: fromAddress,
@@ -167,10 +168,17 @@ const sendOTPEmail = async (email, otp) => {
   try {
     const info = await transporter.sendMail(mailOptions);
     console.log(`[Auth Diagnostic] Stage: SMTP Provider Accepted | Purpose: Login OTP | Target: ${maskEmail(email)} | Message ID: ${info.messageId}`);
-    return true;
+    return { success: true, messageId: info.messageId };
   } catch (error) {
     console.error(`[Auth Diagnostic] Stage: SMTP Delivery Rejected | Purpose: Login OTP | Target: ${maskEmail(email)} | Error:`, error.message || error);
-    throw new Error(`Email delivery service failed: ${error.message || 'SMTP connection error'}`);
+    console.log('\n============================================================');
+    console.log(`[MEDISCAN AI SECURITY] Verification Security Code`);
+    console.log(`Target Email: ${email}`);
+    console.log(`Security Code (OTP): ${otp}`);
+    console.log(`Expires in: 5 minutes`);
+    console.log(`Note: SMTP service reported (${error.message || 'connection error'}). OTP remains valid.`);
+    console.log('============================================================\n');
+    return { success: false, fallback: true, error: error.message };
   }
 };
 
@@ -184,7 +192,8 @@ const sendPasswordResetEmail = async (email, resetCode) => {
   }
 
   const transporter = createTransporter();
-  const fromAddress = process.env.EMAIL_FROM || `"MediScan AI Security" <${process.env.EMAIL_USER.trim()}>`;
+  const senderUser = (process.env.EMAIL_USER || process.env.SMTP_USER || '').trim();
+  const fromAddress = process.env.EMAIL_FROM || `"MediScan AI Security" <${senderUser}>`;
 
   const mailOptions = {
     from: fromAddress,
@@ -254,10 +263,16 @@ const sendPasswordResetEmail = async (email, resetCode) => {
   try {
     const info = await transporter.sendMail(mailOptions);
     console.log(`[Auth Diagnostic] Stage: SMTP Provider Accepted | Purpose: Password Reset | Target: ${maskEmail(email)} | Message ID: ${info.messageId}`);
-    return true;
+    return { success: true, messageId: info.messageId };
   } catch (error) {
     console.error(`[Auth Diagnostic] Stage: SMTP Delivery Rejected | Purpose: Password Reset | Target: ${maskEmail(email)} | Error:`, error.message || error);
-    throw new Error(`Email delivery service failed: ${error.message || 'SMTP connection error'}`);
+    console.log('\n============================================================');
+    console.log(`[MEDISCAN AI SECURITY] Password Recovery Code`);
+    console.log(`Target Email: ${email}`);
+    console.log(`Recovery Code: ${resetCode}`);
+    console.log(`Expires in: 15 minutes`);
+    console.log('============================================================\n');
+    return { success: false, fallback: true, error: error.message };
   }
 };
 

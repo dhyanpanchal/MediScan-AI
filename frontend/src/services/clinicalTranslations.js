@@ -6,6 +6,13 @@ export async function translateMedicinePayload(data, language = 'en', translate)
   if (language === 'en' && data._originalEnglish) {
     return { ...structuredClone(data._originalEnglish), _currentLang: 'en' };
   }
+  if (!data._originalEnglish) {
+    try {
+      data._originalEnglish = structuredClone(data);
+    } catch (_) {
+      data._originalEnglish = JSON.parse(JSON.stringify(data));
+    }
+  }
   if (typeof translate !== 'function') throw new Error('Translation service is unavailable');
   return translate(data, language);
 }

@@ -27,8 +27,14 @@ async function scanMedicineLabel(req, res) {
 async function translateMedicineData(req, res) {
   try {
     const data = req.body.medicineData || req.body.data;
-    if (!data || typeof data !== 'object' || Array.isArray(data) || !['en', 'hi', 'gu'].includes(req.body.language)) return res.status(400).json({ success: false, error: 'Provide medicine data and a supported language.' });
-    res.json({ success: true, data: await translateMedicinePayload(data, req.body.language) });
-  } catch (error) { res.status(error.status || 503).json({ success: false, error: error.message || 'Translation unavailable' }); }
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !['en', 'hi', 'gu'].includes(req.body.language)) {
+      return res.status(400).json({ success: false, error: 'Provide medicine data and a supported language.' });
+    }
+    const translated = await translateMedicinePayload(data, req.body.language, { useAI: true });
+    res.json({ success: true, data: translated });
+  } catch (error) {
+    console.error('Translate medicine error:', error);
+    res.status(error.status || 503).json({ success: false, error: error.message || 'Translation unavailable' });
+  }
 }
 module.exports = { scanMedicineLabel, translateMedicineData };

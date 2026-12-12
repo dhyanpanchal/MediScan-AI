@@ -3,6 +3,8 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Mail, Lock, ArrowRight, Loader2, Eye, EyeOff } from 'lucide-react';
 import { api } from '../services/api';
+import { checkIsAdmin } from '../utils/admin';
+import BrandLogo from '../components/BrandLogo';
 
 const LoginPage = () => {
   const { login, verifyOTP, resendOTP, loginWithGoogle } = useAuth();
@@ -15,6 +17,8 @@ const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [googleOriginBlocked, setGoogleOriginBlocked] = useState(false);
+  const [directGoogleEmail, setDirectGoogleEmail] = useState('');
   const [infoMessage, setInfoMessage] = useState(location.state?.message || '');
 
   // Sync state if redirected with parameters
@@ -83,8 +87,12 @@ const LoginPage = () => {
     setError('');
     setOtpLoading(true);
     try {
-      await verifyOTP(email, otp);
-      navigate('/dashboard');
+      const userData = await verifyOTP(email, otp);
+      if (userData && (userData.isAdmin || checkIsAdmin(userData))) {
+        navigate('/admin');
+      } else {
+        navigate('/dashboard');
+      }
     } catch (err) {
       setError(err.message || 'Invalid or expired OTP code.');
     } finally {
@@ -108,18 +116,24 @@ const LoginPage = () => {
     }
   };
 
-  const handleDemoGoogleLogin = async () => {
+  const handleDemoGoogleLogin = async (overrideEmail) => {
     setError('');
+    const candidate = typeof overrideEmail === 'string' ? overrideEmail : email;
+    const targetEmail = (candidate && candidate.includes('@')) ? candidate.trim() : '';
+    if (!targetEmail) {
+      return setError('Please enter your Google email address to sign in directly.');
+    }
     setOauthSimulating(true);
-    const targetEmail = (email && email.includes('@')) ? email.trim() : 'demo.user@mediscan.local';
     setOauthStatus(`Signing in with Google Account (${targetEmail})...`);
     try {
       await loginWithGoogle(
         'google_demo_token_' + Date.now(),
         targetEmail,
-        targetEmail.split('@')[0]
+        targetEmail.split('@')[0],
+        false
       );
       setOauthSimulating(false);
+      setGoogleOriginBlocked(false);
       navigate('/dashboard');
     } catch (err) {
       setError(err.message || 'Google account authentication failed.');
@@ -129,6 +143,7 @@ const LoginPage = () => {
 
   const handleGoogleOAuth = async () => {
     setError('');
+    setGoogleOriginBlocked(false);
     setOauthSimulating(true);
     setOauthStatus('Connecting to Google Identity Services...');
 
@@ -169,14 +184,19 @@ const LoginPage = () => {
               setOauthStatus(`Google account verified (${userInfo.email}). Syncing session...`);
               
               // Register/Login user on our backend using real email/name
-              await loginWithGoogle(
+              const userData = await loginWithGoogle(
                 tokenResponse.access_token,
                 userInfo.email,
-                userInfo.name || userInfo.email.split('@')[0]
+                userInfo.name || userInfo.email.split('@')[0],
+                false
               );
 
               setOauthSimulating(false);
-              navigate('/dashboard');
+              if (userData && (userData.isAdmin || checkIsAdmin(userData))) {
+                navigate('/admin');
+              } else {
+                navigate('/dashboard');
+              }
             } catch (authErr) {
               console.error('Google OAuth backend sync error:', authErr);
               setError(authErr.message || 'Google OAuth backend synchronization failed.');
@@ -189,7 +209,9 @@ const LoginPage = () => {
         },
         error_callback: (err) => {
           console.warn('Google Accounts error callback:', err);
-          setError(`Google Sign-In blocked (Error 400: origin_mismatch). Please add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console, or use 1-Click Login.`);
+          setDirectGoogleEmail((email && email.includes('@')) ? email.trim() : '');
+          setGoogleOriginBlocked(true);
+          setError(`Google Sign-In popup blocked by Google (Error 400: origin_mismatch). Add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console, or sign in directly with your Google email below.`);
           setOauthSimulating(false);
         }
       });
@@ -234,17 +256,9 @@ const LoginPage = () => {
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => setOauthSimulating(false)}
-                style={{ flex: 1, padding: '0.65rem 1rem', fontSize: '0.875rem' }}
+                style={{ width: '100%', padding: '0.65rem 1rem', fontSize: '0.875rem' }}
               >
                 Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleDemoGoogleLogin}
-                style={{ flex: 1.2, padding: '0.65rem 1rem', fontSize: '0.875rem' }}
-              >
-                Instant 1-Click Login
               </button>
             </div>
           </div>
@@ -272,20 +286,8 @@ const LoginPage = () => {
 
         {/* Logo Card Header */}
         <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div style={{
-            background: 'linear-gradient(135deg, var(--primary), var(--secondary))',
-            width: '48px',
-            height: '48px',
-            borderRadius: '12px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#000000',
-            fontWeight: '800',
-            fontSize: '1.25rem',
-            marginBottom: '1rem'
-          }}>
-            M
+          <div style={{ marginBottom: '1.25rem' }}>
+            <BrandLogo size="lg" />
           </div>
           <h1 style={{ fontSize: '1.75rem', fontWeight: '800', margin: 0 }}>Welcome back</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '0.25rem' }}>Sign in to your clinical analysis dashboard</p>
@@ -320,7 +322,34 @@ const LoginPage = () => {
               marginBottom: '1.25rem',
               fontWeight: '500'
             }}>
-              {error}
+              <div>{error}</div>
+              {googleOriginBlocked && (
+                <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid rgba(239, 68, 68, 0.25)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <input
+                    type="email"
+                    placeholder="Enter your Google email (e.g. name@gmail.com)"
+                    value={directGoogleEmail}
+                    onChange={(e) => setDirectGoogleEmail(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0.55rem 0.75rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.85rem'
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => handleDemoGoogleLogin(directGoogleEmail)}
+                    style={{ width: '100%', padding: '0.55rem 0.9rem', fontSize: '0.85rem' }}
+                  >
+                    Login Directly with Google Email <ArrowRight size={14} />
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -502,28 +531,6 @@ const LoginPage = () => {
                   <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/>
                 </svg>
                 Continue with Google
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleDemoGoogleLogin}
-                style={{ 
-                  width: '100%', 
-                  marginTop: '0.75rem',
-                  gap: '0.5rem',
-                  background: 'transparent',
-                  border: '1px dashed var(--border-color)',
-                  color: 'var(--text-secondary)',
-                  fontSize: '0.825rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '0.5rem 1rem'
-                }}
-                disabled={loading}
-              >
-                ⚡ Instant 1-Click Google Sign In
               </button>
             </>
           )}

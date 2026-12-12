@@ -38,9 +38,16 @@ const DISCLAIMER_TEXTS = {
   }
 };
 
+const normalizeLang = (val) => {
+  const s = String(val || '').trim().toLowerCase();
+  if (s === 'hi' || s === 'hindi') return 'hi';
+  if (s === 'gu' || s === 'gujarati') return 'gu';
+  return 'en';
+};
+
 const MedicalDisclaimer = ({ lang }) => {
   const { language: appLang } = useApp();
-  const currentLang = lang || appLang || 'en';
+  const currentLang = normalizeLang(lang || appLang);
   const content = DISCLAIMER_TEXTS[currentLang] || DISCLAIMER_TEXTS.en;
 
   return (

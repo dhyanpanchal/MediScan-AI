@@ -350,8 +350,21 @@ const DashboardPage = () => {
           <div className="card" style={{ padding: '0', overflow: 'hidden' }}>
             <div style={{ padding: '24px 24px 0 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 className="card-heading">Recent Activity</h3>
-              <Link to="/history" style={{ fontSize: '14px', color: 'var(--primary)', fontWeight: '600' }}>
-                {t('viewAll')} &rarr;
+              <Link
+                to="/history"
+                style={{
+                  fontSize: '14px',
+                  color: 'var(--primary)',
+                  fontWeight: '600',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  whiteSpace: 'nowrap',
+                  textDecoration: 'none',
+                }}
+              >
+                <span>{t('viewAll')}</span>
+                <ArrowRight size={15} strokeWidth={2.2} aria-hidden="true" />
               </Link>
             </div>
             

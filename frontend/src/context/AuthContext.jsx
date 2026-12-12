@@ -102,11 +102,11 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const loginWithGoogle = async (oauthToken, email, name) => {
+  const loginWithGoogle = async (oauthToken, email, name, isRegister = false) => {
     setError(null);
     setLoading(true);
     try {
-      const res = await api.googleOAuth({ oauthToken, email, name });
+      const res = await api.googleOAuth({ oauthToken, email, name, isRegister });
       if (res.success) {
         localStorage.setItem('mediscan_token', res.data.token);
         setUser(res.data);
