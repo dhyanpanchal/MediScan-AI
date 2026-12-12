@@ -17,16 +17,32 @@ const hashOTP = (otp) => {
   return crypto.createHash('sha256').update(String(otp).trim()).digest('hex');
 };
 
-// Ensure database connection helper
+// Ensure database connection helper with clear, secret-safe diagnostics
 const ensureConnected = async () => {
-  if (mongoose.connection.readyState !== 1) {
-    try {
-      await connectDB();
-    } catch (e) {
-      if (mongoose.connection.readyState !== 1) {
-        throw new Error('Database service is currently establishing connection. Please try again in a few moments.');
-      }
+  if (mongoose.connection.readyState === 1) {
+    return;
+  }
+
+  try {
+    await connectDB();
+  } catch (e) {
+    if (mongoose.connection.readyState === 1) {
+      return;
     }
+
+    const rawMsg = String(e?.message || '');
+    console.error('[DB Connection Error]', rawMsg);
+
+    let safeMsg = 'Database service is currently unavailable. Please try again in a few moments.';
+    if (e?.code === 'MISSING_MONGODB_URI' || /MONGODB_URI/i.test(rawMsg)) {
+      safeMsg = 'Database configuration missing: set MONGODB_URI in your deployment environment variables.';
+    } else if (/authentication failed|auth failed|bad auth/i.test(rawMsg)) {
+      safeMsg = 'Database authentication failed. Please verify your MONGODB_URI username and password.';
+    } else if (/Server selection timed out|ETIMEOUT|ECONNREFUSED|ENOTFOUND|querySrv|SSL|TLS/i.test(rawMsg)) {
+      safeMsg = 'Unable to reach MongoDB Atlas. Ensure MongoDB Atlas Network Access allows 0.0.0.0/0 and MONGODB_URI is configured.';
+    }
+
+    throw Object.assign(new Error(safeMsg), { status: 503 });
   }
 };
 
@@ -88,7 +104,7 @@ const registerUser = async (req, res) => {
     }
   } catch (error) {
     console.error('Registration error:', error);
-    res.status(500).json({ success: false, error: error.message || 'Server error during registration' });
+    res.status(error.status || 500).json({ success: false, error: error.message || 'Server error during registration' });
   }
 };
 
@@ -162,7 +178,7 @@ const loginUser = async (req, res) => {
     }
   } catch (error) {
     console.error('[Auth Diagnostic] Stage: Login Server Error |', error);
-    res.status(500).json({ success: false, error: error.message || 'Server error during login' });
+    res.status(error.status || 500).json({ success: false, error: error.message || 'Server error during login' });
   }
 };
 
@@ -228,7 +244,7 @@ const resendOTP = async (req, res) => {
     });
   } catch (error) {
     console.error('[Auth Diagnostic] Stage: Resend Server Error |', error);
-    res.status(500).json({ success: false, error: error.message || 'Server error during OTP resend' });
+    res.status(error.status || 500).json({ success: false, error: error.message || 'Server error during OTP resend' });
   }
 };
 
@@ -348,7 +364,7 @@ const verifyOTP = async (req, res) => {
     });
   } catch (error) {
     console.error('[Auth Diagnostic] Stage: OTP Verification Server Error |', error);
-    res.status(500).json({ success: false, error: 'Server error during OTP verification' });
+    res.status(error.status || 500).json({ success: false, error: error.message || 'Server error during OTP verification' });
   }
 };
 
@@ -481,7 +497,7 @@ const forgotPassword = async (req, res) => {
     });
   } catch (error) {
     console.error('Forgot password error:', error);
-    res.status(500).json({ success: false, error: error.message || 'Server error during forgot password' });
+    res.status(error.status || 500).json({ success: false, error: error.message || 'Server error during forgot password' });
   }
 };
 
@@ -583,7 +599,7 @@ const resetPassword = async (req, res) => {
     });
   } catch (error) {
     console.error('[Auth Diagnostic] Stage: Reset Password Server Error |', error);
-    res.status(500).json({ success: false, error: error.message || 'Server error during password reset' });
+    res.status(error.status || 500).json({ success: false, error: error.message || 'Server error during password reset' });
   }
 };
 
