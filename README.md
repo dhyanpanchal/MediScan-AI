@@ -2,6 +2,18 @@
 
 This document details the environment configuration and Git branching workflow for development.
 
+## Vercel deployment
+
+Use the repository root. Vercel builds the React frontend with `npm run build`, serves `dist`, and routes API requests to `api/index.js`. Keep `VITE_API_URL` unset for same-origin requests.
+
+Set the production variables in Vercel and keep local values in the ignored `backend/.env`. Never commit credentials or uploads. Use [backend/.env.example](backend/.env.example) for variable names.
+
+- Set `MONGODB_URI` to the Atlas connection string including the database name. Set a strong `JWT_SECRET`.
+- Set `EMAIL_USER`, `EMAIL_HOST`, `EMAIL_PORT`, and `EMAIL_PASS`. Use a [Gmail App Password](https://myaccount.google.com/apppasswords) for the sending account. Gmail uses the same address for authentication and the From field.
+- Set `GEMINI_API_KEY`, `GEMINI_MODEL`, and `GOOGLE_CLIENT_ID`. Add the production origin to the OAuth client's authorized JavaScript origins.
+- Redeploy after changing variables. Check `/api/health` for Atlas connectivity and `/api/auth/smtp-status` for SMTP authentication. Test registration and password recovery with an inbox you control.
+
+New Vercel scan and report uploads are stored with their private Atlas records. Files must fit within 4 MiB before and after processing. Local development uses disk storage and a 10 MiB request limit. Existing local originals stay on disk until separately migrated.
 
 ## 🌿 Git & Pull Request Workflow
 

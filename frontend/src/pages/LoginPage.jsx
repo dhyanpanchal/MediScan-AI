@@ -7,9 +7,10 @@ import { checkIsAdmin } from '../utils/admin';
 import BrandLogo from '../components/BrandLogo';
 
 const LoginPage = () => {
-  const { login, verifyOTP, resendOTP, loginWithGoogle } = useAuth();
+  const { login, verifyOTP, resendOTP, loginWithGoogle, googlePopupError } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const fromRegistration = Boolean(location.state?.otpRequired && location.state?.email);
 
   // Form states
   const [email, setEmail] = useState(location.state?.email || '');
@@ -19,24 +20,21 @@ const LoginPage = () => {
   const [error, setError] = useState('');
   const [googleOriginBlocked, setGoogleOriginBlocked] = useState(false);
   const [directGoogleEmail, setDirectGoogleEmail] = useState('');
-  const [infoMessage, setInfoMessage] = useState(location.state?.message || '');
+  const infoMessage = !fromRegistration && location.state?.message;
 
   // Sync state if redirected with parameters
   useEffect(() => {
     if (location.state?.email) {
       setEmail(location.state.email);
     }
-    if (location.state?.message) {
-      setInfoMessage(location.state.message);
-    }
   }, [location.state]);
 
   // OTP view states
-  const [otpRequired, setOtpRequired] = useState(false);
+  const [otpRequired, setOtpRequired] = useState(fromRegistration);
   const [otp, setOtp] = useState('');
   const [otpLoading, setOtpLoading] = useState(false);
-  const [otpSuccessMsg, setOtpSuccessMsg] = useState('');
-  const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpSuccessMsg, setOtpSuccessMsg] = useState(fromRegistration ? location.state.message || '' : '');
+  const [resendCooldown, setResendCooldown] = useState(fromRegistration ? 60 : 0);
 
   // Google OAuth simulation state
   const [oauthSimulating, setOauthSimulating] = useState(false);
@@ -62,9 +60,10 @@ const LoginPage = () => {
     try {
       const res = await login(email, password);
       if (res && res.otpRequired) {
+        setEmail(res.email || email.trim());
         setOtpRequired(true);
         setOtpSuccessMsg(res.message || `A 6-digit security code has been sent to ${email}. Please check your inbox.`);
-        setResendCooldown(30);
+        setResendCooldown(60);
       } else {
         navigate('/dashboard');
       }
@@ -89,9 +88,9 @@ const LoginPage = () => {
     try {
       const userData = await verifyOTP(email, otp);
       if (userData && (userData.isAdmin || checkIsAdmin(userData))) {
-        navigate('/admin');
+        navigate('/admin', { replace: true });
       } else {
-        navigate('/dashboard');
+        navigate('/dashboard', { replace: true });
       }
     } catch (err) {
       setError(err.message || 'Invalid or expired OTP code.');
@@ -107,6 +106,7 @@ const LoginPage = () => {
     setOtpSuccessMsg('');
     try {
       const res = await resendOTP(email);
+      setOtp('');
       setOtpSuccessMsg(res.message || `A new security code has been sent to ${email}.`);
       setResendCooldown(60);
     } catch (err) {
@@ -152,8 +152,8 @@ const LoginPage = () => {
       const config = await api.getGoogleConfig();
       
       if (!config || !config.clientId) {
-        // Fallback to simulation if Google Client ID is not configured yet
-        return handleDemoGoogleLogin();
+        if (import.meta.env.DEV) return handleDemoGoogleLogin();
+        throw new Error('Google sign-in is unavailable. Please use your email and password.');
       }
 
       // Real Google Identity Services prompt flow
@@ -209,9 +209,11 @@ const LoginPage = () => {
         },
         error_callback: (err) => {
           console.warn('Google Accounts error callback:', err);
-          setDirectGoogleEmail((email && email.includes('@')) ? email.trim() : '');
-          setGoogleOriginBlocked(true);
-          setError(`Google Sign-In popup blocked by Google (Error 400: origin_mismatch). Add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console, or sign in directly with your Google email below.`);
+          if (import.meta.env.DEV) {
+            setDirectGoogleEmail((email && email.includes('@')) ? email.trim() : '');
+            setGoogleOriginBlocked(true);
+          }
+          setError(googlePopupError(err));
           setOauthSimulating(false);
         }
       });
@@ -289,8 +291,10 @@ const LoginPage = () => {
           <div style={{ marginBottom: '1.25rem' }}>
             <BrandLogo size="lg" />
           </div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: '800', margin: 0 }}>Welcome back</h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '0.25rem' }}>Sign in to your clinical analysis dashboard</p>
+          <h1 style={{ fontSize: '1.75rem', fontWeight: '800', margin: 0 }}>{otpRequired ? 'Verify your email' : 'Welcome back'}</h1>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '0.25rem' }}>
+            {otpRequired ? 'Enter your six-digit code within 5 minutes.' : 'Sign in to your clinical analysis dashboard'}
+          </p>
         </div>
 
         {/* Form Card */}
@@ -323,7 +327,7 @@ const LoginPage = () => {
               fontWeight: '500'
             }}>
               <div>{error}</div>
-              {googleOriginBlocked && (
+              {import.meta.env.DEV && googleOriginBlocked && (
                 <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid rgba(239, 68, 68, 0.25)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   <input
                     type="email"
@@ -376,6 +380,8 @@ const LoginPage = () => {
                   <input
                     type="text"
                     id="otp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     className="form-control"
                     placeholder="123456"
                     maxLength={6}
@@ -419,7 +425,12 @@ const LoginPage = () => {
                 </button>
                 <button 
                   type="button" 
-                  onClick={() => { setOtpRequired(false); setOtp(''); setError(''); }} 
+                  onClick={() => {
+                    setOtpRequired(false);
+                    setOtp('');
+                    setError('');
+                    if (fromRegistration) navigate('/login', { replace: true, state: { email } });
+                  }}
                   disabled={otpLoading}
                   style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}
                 >

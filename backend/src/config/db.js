@@ -17,24 +17,6 @@ mongoose.set('bufferTimeoutMS', 15000);
 
 let connectingPromise = null;
 
-function syncAdminAccounts() {
-  try {
-    const { ADMIN_EMAILS } = require('../utils/adminList');
-    const User = require('../models/User');
-    const regexEmails = ADMIN_EMAILS.map(e => new RegExp(`^${e.trim()}$`, 'i'));
-    User.updateMany(
-      { email: { $in: regexEmails }, isAdmin: { $ne: true } },
-      { $set: { isAdmin: true } }
-    ).then(r => {
-      if (r && r.modifiedCount > 0) {
-        console.log(`[Admin Authority] Granted admin privileges to ${r.modifiedCount} project admin account(s).`);
-      }
-    }).catch(err => {
-      console.warn('[Admin Authority] Notice during admin sync:', err.message);
-    });
-  } catch (_) {}
-}
-
 const connectDB = async () => {
   if (mongoose.connection.readyState === 1) {
     return mongoose.connection;
@@ -80,7 +62,6 @@ const connectDB = async () => {
     })
     .then(conn => {
       console.log('MongoDB Connected successfully to database:', mongoose.connection.db ? mongoose.connection.db.databaseName : 'connected');
-      syncAdminAccounts();
       connectingPromise = null;
       return conn;
     })

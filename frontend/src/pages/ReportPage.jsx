@@ -409,10 +409,10 @@ const ReportPage = () => {
       return setError('Please upload or drop a valid PDF or image file (PDF, JPEG, PNG, WEBP).');
     }
 
-    const MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10MB limit
+    const MAX_SIZE_BYTES = api.uploadLimitMB * 1024 * 1024;
     if (file.size > MAX_SIZE_BYTES) {
       if (fileInputRef.current) fileInputRef.current.value = '';
-      return setError('File size exceeds the 10 MB limit. Please select a smaller document.');
+      return setError('File size exceeds the ' + api.uploadLimitMB + ' MB limit. Please select a smaller document.');
     }
     
     setError('');

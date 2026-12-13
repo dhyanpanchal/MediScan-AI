@@ -4,6 +4,12 @@ import { clearHistoryCache } from '../services/historyCache';
 
 const AuthContext = createContext(null);
 
+const googlePopupError = (error) => {
+  if (error?.type === 'popup_closed') return 'Google sign-in was canceled. Try again or use your email and password.';
+  if (error?.type === 'popup_failed_to_open') return 'Allow pop-ups for this site and try Google sign-in again.';
+  return 'Google sign-in could not start. Please try again or use your email and password.';
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -89,11 +95,8 @@ export const AuthProvider = ({ children }) => {
     setLoading(true);
     try {
       const res = await api.register(userData);
-      if (res.success) {
-        localStorage.setItem('mediscan_token', res.data.token);
-        setUser(res.data);
-        return res.data;
-      }
+      if (!res.success || !res.otpRequired) throw new Error('Email verification could not start. Please try signing in.');
+      return res;
     } catch (err) {
       setError(err.message || 'Registration failed');
       throw err;
@@ -161,6 +164,7 @@ export const AuthProvider = ({ children }) => {
     resendOTP,
     register,
     loginWithGoogle,
+    googlePopupError,
     logout,
     updateProfile,
     setError

@@ -9,7 +9,7 @@ const { connectDB } = require('./config/db');
 dotenv.config({ path: path.join(__dirname, '..', '.env'), override: false });
 
 // Connect without leaving a rejected startup promise unhandled.
-connectDB().catch(() => {});
+if (process.env.NODE_ENV !== 'test') connectDB().catch(() => {});
 
 const app = express();
 
@@ -21,6 +21,18 @@ app.use(express.json());
 const { protect } = require('./middleware/authMiddleware');
 const { downloadFile } = require('./controllers/fileController');
 app.get('/uploads/:filename', protect, downloadFile);
+
+// Public readiness check, with no database details or user data.
+app.get('/api/health', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    await connectDB();
+    await require('mongoose').connection.db.command({ ping: 1 });
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ ok: false });
+  }
+});
 
 // Routes mapping
 app.use('/api/auth', require('./routes/authRoutes'));

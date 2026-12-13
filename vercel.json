@@ -4,7 +4,8 @@
   "outputDirectory": "dist",
   "functions": {
     "api/index.js": {
-      "includeFiles": "backend/eng.traineddata"
+      "includeFiles": "{backend/eng.traineddata,backend/src/utils/ocr.js,node_modules/tesseract.js/src/**,node_modules/tesseract.js-core/**}",
+      "maxDuration": 120
     }
   },
   "rewrites": [

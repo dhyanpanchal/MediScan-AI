@@ -1,6 +1,8 @@
 import { translateMedicinePayload } from './clinicalTranslations';
 import { getHistoryCacheKey, clearHistoryCache } from './historyCache';
 
+const uploadLimitMB = import.meta.env.VERCEL ? 4 : 10;
+
 let API_URL = import.meta.env.VITE_API_URL || '/api';
 
 // Self-healing: If running on a production domain but VITE_API_URL points to localhost, ignore it and fall back to relative /api
@@ -62,7 +64,7 @@ async function request(endpoint, options = {}) {
       try { data = JSON.parse(raw); } catch { data = null; }
     }
     if (!response.ok) {
-      const error = new Error(data?.error || (response.status === 413 ? 'The uploaded file exceeds the 10 MB limit.' : `Server returned HTTP ${response.status}. Please try again.`));
+      const error = new Error(data?.error || (response.status === 413 ? 'The uploaded file exceeds the ' + uploadLimitMB + ' MB limit.' : `Server returned HTTP ${response.status}. Please try again.`));
       error.status = response.status;
       error.retryAfter = Number(response.headers?.get?.('retry-after')) || 0;
       if (response.status === 401 && !endpoint.startsWith('/auth/')) {
@@ -121,6 +123,7 @@ async function fetchFileBlob(fileUrl, options = {}) {
 }
 
 export const api = {
+  uploadLimitMB,
   fetchFileBlob,
   // Auth API
   register: (userData) => request('/auth/register', {

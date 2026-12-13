@@ -12,4 +12,9 @@ async function removeOwnedUpload(url) {
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
 }
-module.exports = { removeOwnedUpload };
+// Clean up failed uploads and successful Vercel scratch files without exposing filesystem paths.
+async function cleanupUpload(file) {
+  if (!file) return;
+  await removeOwnedUpload('/uploads/' + file.filename).catch(() => console.error('Upload cleanup failed'));
+}
+module.exports = { removeOwnedUpload, cleanupUpload };

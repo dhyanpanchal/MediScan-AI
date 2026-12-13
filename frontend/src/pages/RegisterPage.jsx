@@ -6,7 +6,7 @@ import { api } from '../services/api';
 import BrandLogo from '../components/BrandLogo';
 
 const RegisterPage = () => {
-  const { register, loginWithGoogle } = useAuth();
+  const { register, loginWithGoogle, googlePopupError } = useAuth();
   const navigate = useNavigate();
 
   // Form states
@@ -36,7 +36,7 @@ const RegisterPage = () => {
     setError('');
     setLoading(true);
     try {
-      await register({
+      const res = await register({
         name,
         email,
         password,
@@ -44,7 +44,10 @@ const RegisterPage = () => {
         dateOfBirth: dateOfBirth || null,
         gender: gender || null
       });
-      navigate('/dashboard');
+      navigate('/login', {
+        replace: true,
+        state: { otpRequired: true, email: res.email || email.trim(), message: res.message }
+      });
     } catch (err) {
       setError(err.message || 'Registration failed. Please verify inputs.');
     } finally {
@@ -89,8 +92,8 @@ const RegisterPage = () => {
       const config = await api.getGoogleConfig();
       
       if (!config || !config.clientId) {
-        // Fallback to simulation if Google Client ID is not configured yet
-        return handleDemoGoogleLogin();
+        if (import.meta.env.DEV) return handleDemoGoogleLogin();
+        throw new Error('Google sign-up is unavailable. Please register with your email and password.');
       }
 
       // Real Google Identity Services prompt flow
@@ -142,9 +145,11 @@ const RegisterPage = () => {
         },
         error_callback: (err) => {
           console.warn('Google Accounts error callback:', err);
-          setDirectGoogleEmail((email && email.includes('@')) ? email.trim() : '');
-          setGoogleOriginBlocked(true);
-          setError(`Google Sign-In popup blocked by Google (Error 400: origin_mismatch). Add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console, or sign up directly with your Google email below.`);
+          if (import.meta.env.DEV) {
+            setDirectGoogleEmail((email && email.includes('@')) ? email.trim() : '');
+            setGoogleOriginBlocked(true);
+          }
+          setError(googlePopupError(err));
           setOauthSimulating(false);
         }
       });
@@ -241,7 +246,7 @@ const RegisterPage = () => {
               fontWeight: '500'
             }}>
               <div>{error}</div>
-              {googleOriginBlocked && (
+              {import.meta.env.DEV && googleOriginBlocked && (
                 <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid rgba(239, 68, 68, 0.25)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   <input
                     type="email"

@@ -3,7 +3,7 @@ const { extractMedicineOcrData } = require('../utils/ocr');
 const { analyzeMedicineLabel } = require('../utils/llm');
 const { translateMedicinePayload } = require('../utils/clinicalTranslations');
 const { confidence, verificationStatus } = require('../utils/confidence');
-const { removeOwnedUpload } = require('../utils/uploadCleanup');
+const { cleanupUpload } = require('../utils/uploadCleanup');
 async function scanMedicineLabel(req, res) {
   let saved = false;
   try {
@@ -14,14 +14,24 @@ async function scanMedicineLabel(req, res) {
     if (!result) throw Object.assign(new Error('No medicine analysis result could be generated.'), { status: 503 });
     const fields = ['genericName', 'activeIngredients', 'activeIngredientsList', 'isCombination', 'combinationRationale', 'manufacturer', 'category', 'dosageForm', 'route', 'clinicalUses', 'purposeAndUses', 'dosage', 'dosageReference', 'prescribedDosageAvailable', 'usageInstructions', 'sideEffects', 'warnings', 'precautions', 'storage', 'missedDose', 'sources', 'identificationStatus', 'verificationReason', 'packagingEvidence'];
     const data = Object.fromEntries(fields.filter(key => result[key] !== undefined).map(key => [key, result[key]]));
-    const scan = await ScanHistory.create({ ...data, userId: req.user.id, imageUrl: '/uploads/' + req.file.filename, rawOcrText: rawText, medicineName: result.medicineName || 'Unidentified medicine', verificationStatus: verificationStatus(result.verificationStatus), confidenceScore: confidence(result.confidenceScore), ocrConfidence: confidence(ocr.confidence) });
+    const scan = await ScanHistory.create({
+      ...data,
+      userId: req.user.id,
+      imageUrl: '/uploads/' + req.file.filename,
+      uploadData: req.file.uploadData,
+      rawOcrText: rawText,
+      medicineName: result.medicineName || 'Unidentified medicine',
+      verificationStatus: verificationStatus(result.verificationStatus),
+      confidenceScore: confidence(result.confidenceScore),
+      ocrConfidence: confidence(ocr.confidence)
+    });
     saved = true;
-    const response = scan.toJSON ? scan.toJSON() : { ...scan, id: String(scan.id || scan._id) };
-    res.status(201).json({ success: true, data: response });
+    if (req.file.uploadData) await cleanupUpload(req.file);
+    res.status(201).json({ success: true, data: scan.toJSON() });
   } catch (error) {
     res.status(error.status || 500).json({ success: false, error: error.status ? error.message : 'Server error during medicine scan analysis' });
   } finally {
-    if (!saved && req.file) await removeOwnedUpload('/uploads/' + req.file.filename).catch(error => console.error('Upload cleanup failed:', error.message));
+    if (!saved) await cleanupUpload(req.file);
   }
 }
 async function translateMedicineData(req, res) {
@@ -33,7 +43,7 @@ async function translateMedicineData(req, res) {
     const translated = await translateMedicinePayload(data, req.body.language, { useAI: true });
     res.json({ success: true, data: translated });
   } catch (error) {
-    console.error('Translate medicine error:', error);
+    console.error('Medicine translation failed');
     res.status(error.status || 503).json({ success: false, error: error.message || 'Translation unavailable' });
   }
 }

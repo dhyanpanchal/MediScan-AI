@@ -37,6 +37,7 @@ const PatientExplanationSchema = new mongoose.Schema({
 }, { _id: false });
 
 const ReportHistorySchema = new mongoose.Schema({
+  uploadData: { type: Buffer, select: false },
   userId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -147,6 +148,7 @@ const ReportHistorySchema = new mongoose.Schema({
 // Format _id to id
 ReportHistorySchema.set('toJSON', {
   transform: (document, returnedObject) => {
+    delete returnedObject.uploadData;
     returnedObject.id = returnedObject._id.toString();
     delete returnedObject._id;
     delete returnedObject.__v;

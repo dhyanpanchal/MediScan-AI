@@ -9,6 +9,7 @@ async function verifyGoogleIdentity(body, client = new OAuth2Client(), fetcher =
 
   // Handle local development simulation tokens safely (only when not in production)
   if (
+    !process.env.VERCEL &&
     process.env.NODE_ENV !== 'production' &&
     typeof body.oauthToken === 'string' &&
     body.oauthToken.startsWith('google_demo_token_')

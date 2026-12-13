@@ -5,7 +5,7 @@ const { analyzeMedicalReport, translateReport } = require('../utils/llm');
 const path = require('path');
 const fs = require('fs');
 const { confidence } = require('../utils/confidence');
-const { removeOwnedUpload } = require('../utils/uploadCleanup');
+const { cleanupUpload } = require('../utils/uploadCleanup');
 
 /**
  * @desc    Upload report (image/PDF), extract text, analyze using LLM, save to history
@@ -35,7 +35,7 @@ const analyzeReportFile = async (req, res) => {
         rawText = await extractTextFromImage(filePath);
       }
     } catch (extractError) {
-      console.error('File text extraction error:', extractError);
+      console.error('File text extraction failed');
       return res.status(500).json({ success: false, error: 'Failed to parse text from the uploaded document' });
     }
 
@@ -51,13 +51,14 @@ const analyzeReportFile = async (req, res) => {
     try {
       analysisResult = await analyzeMedicalReport(rawText);
     } catch (llmError) {
-      console.error('Report LLM analysis error:', llmError);
+      console.error('Report analysis failed');
       return res.status(llmError.status || 503).json({ success: false, error: llmError.message || 'Failed to analyze report using AI' });
     }
 
     // 3. Save to database history
     const newReportRecord = await ReportHistory.create({
       userId: req.user.id,
+      uploadData: req.file.uploadData,
       fileUrl,
       fileType,
       fileName,
@@ -91,15 +92,16 @@ const analyzeReportFile = async (req, res) => {
     });
 
     saved = true;
+    if (req.file.uploadData) await cleanupUpload(req.file);
     res.status(201).json({
       success: true,
-      data: newReportRecord
+      data: newReportRecord.toJSON()
     });
   } catch (error) {
-    console.error('Report controller error:', error);
+    console.error('Report processing failed');
     res.status(error.status || 500).json({ success: false, error: 'Server error during report analysis' });
   } finally {
-    if (!saved && req.file) await removeOwnedUpload('/uploads/' + req.file.filename).catch(error => console.error('Upload cleanup failed:', error.message));
+    if (!saved) await cleanupUpload(req.file);
   }
 };
 
@@ -118,7 +120,7 @@ const translateReportData = async (req, res) => {
       data: translatedReport
     });
   } catch (error) {
-    console.error('Translation controller error:', error);
+    console.error('Report translation failed');
     res.status(500).json({ success: false, error: 'Server error during report translation' });
   }
 };

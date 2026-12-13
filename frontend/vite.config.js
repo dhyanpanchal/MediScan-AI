@@ -4,6 +4,7 @@ import path from 'path'
 
 export default defineConfig({
   plugins: [react()],
+  define: { 'import.meta.env.VERCEL': JSON.stringify(Boolean(process.env.VERCEL)) },
   server: {
     port: 5000,
     strictPort: true,
